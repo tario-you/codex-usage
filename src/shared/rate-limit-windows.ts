@@ -62,8 +62,8 @@ export function getCurrentRateLimitWindows(
 const WEEK_MS = WEEKLY_WINDOW_MINS * 60_000
 
 /**
- * A Claude weekly limit resets every 7 days from its last reported reset, spent or not, so a passed reset still names
- * the next one before anything reads the plan again. Display only; null for any other plan, window or missing reset.
+ * A guess at a Claude plan's next weekly reset once the last reported one has passed: that reset plus whole weeks.
+ * Display only; null for any other plan, window or missing reset.
  */
 export function expectedWeeklyReset(
   source: RateLimitWindowSource & { account_key?: string | null },

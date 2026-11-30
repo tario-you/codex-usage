@@ -78,7 +78,7 @@ test('a Claude weekly reset that passed names the next one on its 7-day cycle', 
   const claude = { ...row([100, null], [0, hoursFromNow(-1)]), account_key: 'claude:fixture@example.test' }
   const html = render(claude)
   assert.match(html, /100%/)
-  assert.match(html, /resets in/)
+  assert.match(html, /est\. resets in/)
   assert.match(html, /expected from its 7-day cycle/)
   const at = expectedWeeklyReset({ ...claude, secondary_resets_at: hoursFromNow(-24 * 22) }, 'secondary', NOW)
   assert.equal(at, hoursFromNow(24 * 6))

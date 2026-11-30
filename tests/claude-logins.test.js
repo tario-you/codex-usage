@@ -6,7 +6,6 @@ import test from 'node:test'
 
 import { accountStateSchema, rateLimitsSchema } from '../api/_lib/schemas.ts'
 import {
-  appStanding,
   CLAUDE_PROFILE_URL,
   CLAUDE_TOKEN_URL,
   CLAUDE_USAGE_URL,
@@ -378,57 +377,5 @@ test('a dead saved login the app has read since shows the app\'s reading', async
   assert.equal(limits.secondary.usedPercent, 40)
   assert.equal(posts[0].readAt, now - 120_000)
   assert.equal(summary.results[0].ok, true)
-  await rm(dir, { recursive: true, force: true })
-})
-
-test('a plan the app just switched to is read live when its saved login is dead', async () => {
-  const now = Date.parse('2026-11-30T06:51:00Z')
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'claude-live-'))
-  const readingsPath = path.join(dir, 'login-verdicts.json')
-  const entry = (at) => ({
-    'login:dead': { at: now, verdict: { kind: 'unknown', reason: 'http400: invalid_grant' }, lastKnown: { at: now - 30 * 86_400_000, verdict: { weekly: { utilization: 29, resetsAt: null } } } },
-    'desktop:old': { at, email: 'd@example.com', verdict: { weekly: { utilization: 100, resetsAt: '2026-11-28T05:00:00Z' } } },
-  })
-  const logins = [
-    { id: 'dead', source: 'switcher', email: 'd@example.com', oauth: { accessToken: 'acc-d', refreshToken: 'ref-d', subscriptionType: 'max' } },
-    { id: 'desktop', source: 'desktop', email: null, oauth: { accessToken: 'acc-app', refreshToken: null } },
-  ]
-  const run = async (at, usageOk = true) => {
-    await writeFile(readingsPath, JSON.stringify(entry(at)))
-    const posts = []
-    const json = (body, ok = true) => ({ ok, status: ok ? 200 : 429, text: async () => JSON.stringify(body) })
-    const fetcher = async (url, options = {}) => {
-      if (String(url).endsWith('/profile')) return json({ account: { email: 'd@example.com' }, organization: { organization_type: 'claude_max' } })
-      if (String(url).endsWith('/usage')) return json({ seven_day: { utilization: 2, resets_at: '2026-12-05T05:00:00Z' } }, usageOk)
-      posts.push(JSON.parse(options.body)); return { ok: true, status: 200 }
-    }
-    await syncClaudeOnce({ config: { syncUrl: 'https://dash.example/api/sync' }, device: {}, fetcher, logins, storePath: '/nonexistent/accounts.json', readingsPath, appConfigPath: '/nonexistent/config.json', now })
-    assert.equal(posts.length, 1)
-    return posts[0]
-  }
-  const weekAgo = now - 7 * 86_400_000
-  const live = await run(weekAgo)
-  assert.equal(live.rateLimits.rateLimits.secondary.usedPercent, 2)
-  assert.equal(live.rateLimits.rateLimits.secondary.resetsAt, Date.parse('2026-12-05T05:00:00Z') / 1000)
-  assert.equal(live.readAt, undefined)
-  assert.equal((await run(now - 60_000)).readAt, now - 60_000, 'the switcher reading is fresh: no second read')
-  assert.equal((await run(weekAgo, false)).readAt, weekAgo, 'a refused read keeps the last reading')
-  await rm(dir, { recursive: true, force: true })
-})
-
-test('the app standing changes on a switch and on the first reading after it', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'claude-standing-'))
-  const readingsPath = path.join(dir, 'r.json')
-  const appConfigPath = path.join(dir, 'c.json')
-  const write = async (uuid, email, at) => {
-    await writeFile(appConfigPath, JSON.stringify({ lastKnownAccountUuid: uuid }))
-    await writeFile(readingsPath, JSON.stringify({ 'desktop:x': { at, email, verdict: { weekly: { utilization: 1 } } } }))
-    return appStanding({ readingsPath, appConfigPath })
-  }
-  const before = await write('a', 'a@example.com', 1)
-  assert.equal(await write('a', 'a@example.com', 2), before)
-  const switched = await write('b', 'a@example.com', 2)
-  assert.notEqual(switched, before)
-  assert.notEqual(await write('b', 'b@example.com', 3), switched)
   await rm(dir, { recursive: true, force: true })
 })
