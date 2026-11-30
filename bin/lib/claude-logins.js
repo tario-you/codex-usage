@@ -37,6 +37,9 @@ export const CLAUDE_SWITCHER_READINGS_PATH = path.join(os.homedir(), '.local', '
 // The switcher reads each login at least every 5 minutes; a reading older than this says its tick is not running.
 export const SWITCHER_READING_MAX_AGE_MS = 30 * 60_000
 
+// The switcher reads the app's own login at least every 5 minutes; past twice that, the agent reads it itself.
+export const APP_READING_MAX_AGE_MS = 10 * 60_000
+
 const hasNumbers = (verdict) => typeof verdict?.session?.utilization === 'number' || typeof verdict?.weekly?.utilization === 'number'
 
 /** An entry's newest reading with usage numbers in it, the one before a failed read included: { at, verdict }. */
@@ -77,6 +80,14 @@ export async function readSwitcherReadingsByEmail(readingsPath = CLAUDE_SWITCHER
     if (newest && !(readings.get(email)?.at >= newest.at)) readings.set(email, newest)
   }
   return readings
+}
+
+/** Which account the app is on and which one its newest reading is of. It changes on a switch and on the first read after it. */
+export async function appStanding({ readingsPath = CLAUDE_SWITCHER_READINGS_PATH, appConfigPath = CLAUDE_APP_CONFIG_PATH } = {}) {
+  const config = await readJsonFile(appConfigPath).catch(() => null)
+  const readings = [...await readSwitcherReadingsByEmail(readingsPath, { prefix: 'desktop:' })]
+  const newest = readings.reduce((best, entry) => (entry[1].at > (best?.[1].at ?? -Infinity) ? entry : best), null)
+  return `${config?.lastKnownAccountUuid ?? ''} ${newest?.[0] ?? ''}`
 }
 
 /** The usage endpoint's shape, rebuilt from a switcher reading, for buildClaudeSyncPayload. */
@@ -390,10 +401,16 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
   const results = []
   const dead = []
   const byEmail = new Map()
+  // Saved logins Anthropic refuses to renew: no route to the plan, so the app's or CLI's own login stands in for one.
+  const refused = new Set()
+  const appReadings = await readSwitcherReadingsByEmail(readingsPath)
   const fromSwitcher = new Map()
   for (const login of found) {
     const reading = login.source === 'switcher' && login.email ? readings.get(login.id) : null
-    if (reading && !fromSwitcher.has(login.email)) fromSwitcher.set(login.email, { login, reading })
+    if (reading && !fromSwitcher.has(login.email)) {
+      fromSwitcher.set(login.email, { login, reading })
+      if (now - reading.at > SWITCHER_READING_MAX_AGE_MS && /invalid_grant/i.test(String(raw[`login:${login.id}`]?.verdict?.reason ?? ''))) refused.add(login.email)
+    }
   }
   for (const login of found) {
     if (login.source === 'switcher' && login.email && fromSwitcher.has(login.email)) continue
@@ -402,11 +419,18 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
       results.push({ email: login.email, source: login.source, ok: false, reason: profile?.failure ?? 'profile unavailable; the sign-in may have expired' })
       continue
     }
-    if (fromSwitcher.has(profile.email)) continue
+    if (fromSwitcher.has(profile.email)) {
+      // Just switched to a plan whose saved login is dead: the app's live login reads it now, unless the switcher already has.
+      if (!refused.has(profile.email) || byEmail.has(profile.email) || now - (appReadings.get(profile.email)?.at ?? 0) <= APP_READING_MAX_AGE_MS) continue
+      const usage = await fetchClaudeUsage(login.oauth, fetcher, { refresh: false }).catch(() => ({ error: 'network' }))
+      if (!usage.error && typeof usage.data?.seven_day?.utilization === 'number') byEmail.set(profile.email, { login, profile, usage, live: true })
+      continue
+    }
     const known = byEmail.get(profile.email)
     if (!known || (!known.login.oauth.refreshToken && login.oauth.refreshToken)) byEmail.set(profile.email, { login, profile })
   }
   for (const [email, { login, reading }] of fromSwitcher) {
+    if (byEmail.get(email)?.live) continue
     const ageMs = now - reading.at
     if (ageMs > SWITCHER_READING_MAX_AGE_MS) {
       // A renewal Anthropic refuses is a dead sign-in, not a slow reading: its row says signed out instead of its old numbers.
@@ -438,7 +462,6 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
     })
   }
   // A dead saved login whose account the app still holds (he signed in there after) shows the app's reading, not signed out.
-  const appReadings = await readSwitcherReadingsByEmail(readingsPath)
   for (const { email, login, at } of dead) {
     const app = appReadings.get(email)
     const lastGood = readings.get(login.id)?.at ?? 0
@@ -450,8 +473,9 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
     const row = results.at(-1)
     if (row?.email === email && row.ok) Object.assign(row, { ok: false, reason: 'sign-in expired (renewal refused); row published as signed out' })
   }
+  for (const email of refused) if (byEmail.get(email)?.live) dead.push({ email })
   const idle = await readIdleAppPlans(storePath, appConfigPath, undefined, new Set(dead.map(({ email }) => email.trim().toLowerCase())), { appReadings: await readSwitcherReadingsByEmail(readingsPath, { prefix: 'desktop:' }) })
-  for (const [email, { login, profile, usage: kept, readAt }] of byEmail) {
+  for (const [email, { login, profile, usage: kept, readAt, live }] of byEmail) {
     const usage = kept ?? (await fetchClaudeUsage(login.oauth, fetcher, { refresh }))
     if (usage.error) {
       results.push({ email, source: login.source, ok: false, reason: usage.error })
@@ -461,7 +485,7 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
       login.oauth = usage.oauth
       if (login.source === 'switcher') await writeBackSwitcherOauth(storePath, login).catch(() => {})
     }
-    await publish(email, readAt ? 'app' : login.source, usage.data, { planType: profile.planType, readAt, idle: idle.has(email) })
+    await publish(email, readAt ? 'app' : login.source, usage.data, { planType: profile.planType, readAt, idle: !live && idle.has(email) })
   }
   // An account the switcher read through the app or the CLI, with no saved login and no live read this pass, goes up
   // with the time its reading was taken; the dashboard keeps whichever of its readings is newer, and the pool mark,

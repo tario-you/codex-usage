@@ -1,6 +1,7 @@
 import type { DashboardAccountRow } from '../../lib/dashboard'
 import { formatTimestamp } from '../../shared/codex'
 import {
+  expectedWeeklyReset,
   getCurrentRateLimitWindows,
   getRateLimitWindows,
   isWeeklyWindowSpent,
@@ -48,7 +49,9 @@ export function UsageWindowList({ account, showDetails, savingUsageOverride, onS
             value={window.remainingPercent}
             windowLabel={window.label}
           />
-          {window.resetsAt || showDetails ? <span className="text-xs text-muted-foreground" title={formatTimestamp(window.resetsAt)}>
+          {!showDetails && !inactive && !window.resetsAt && expectedWeeklyReset(account, window.key, now) ? <span className="text-xs text-muted-foreground" title={`${formatTimestamp(expectedWeeklyReset(account, window.key, now))}, expected from its 7-day cycle`}>
+            resets {formatResetCountdown(expectedWeeklyReset(account, window.key, now))}
+          </span> : window.resetsAt || showDetails ? <span className="text-xs text-muted-foreground" title={formatTimestamp(window.resetsAt)}>
             resets {formatResetCountdown(window.resetsAt)}
           </span> : null}
         </div>

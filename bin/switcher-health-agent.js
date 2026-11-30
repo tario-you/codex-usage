@@ -7,7 +7,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { reportExpiredSignIns, syncAllOnce, resolveStorePath } from './lib/sync-all.js'
 import { repairProviders } from './lib/repair-claude.js'
-import { syncClaudeOnce } from './lib/claude-logins.js'
+import { appStanding, syncClaudeOnce } from './lib/claude-logins.js'
 import { followSystemProxy } from './lib/system-proxy.js'
 const configPath = process.argv[2] ?? path.join(os.homedir(), '.codex/codex-usage-sync.json')
 const interval = 60_000
@@ -15,6 +15,7 @@ const deviceFor = config => ({ codexHome: config.codexHome, label: config.label 
 // Why a pass failed, never what it carried: a network code or an error name.
 const why = error => error?.cause?.code ?? error?.code ?? error?.name ?? 'unknown'
 for (;;) {
+  const standing = await appStanding()
   await followSystemProxy()
   let config = null
   try {
@@ -35,5 +36,9 @@ for (;;) {
       console.error('Claude usage sync did not finish (' + why(error) + '); retrying in one minute.')
     }
   }
-  await new Promise(resolve => setTimeout(resolve, interval))
+  // A Claude switch, or the first reading after one, starts the next pass at once instead of up to a minute later.
+  for (let waited = 0; waited < interval; waited += 5_000) {
+    await new Promise(resolve => setTimeout(resolve, 5_000))
+    if (await appStanding() !== standing) break
+  }
 }

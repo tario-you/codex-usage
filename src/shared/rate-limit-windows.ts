@@ -59,6 +59,23 @@ export function getCurrentRateLimitWindows(
   })
 }
 
+const WEEK_MS = WEEKLY_WINDOW_MINS * 60_000
+
+/**
+ * A Claude weekly limit resets every 7 days from its last reported reset, spent or not, so a passed reset still names
+ * the next one before anything reads the plan again. Display only; null for any other plan, window or missing reset.
+ */
+export function expectedWeeklyReset(
+  source: RateLimitWindowSource & { account_key?: string | null },
+  key: RateLimitWindowKey,
+  now = Date.now(),
+) {
+  if (!source.account_key?.startsWith('claude:') || source[`${key}_window_mins`] !== WEEKLY_WINDOW_MINS) return null
+  const resetAt = Date.parse(source[`${key}_resets_at`] ?? '')
+  if (!Number.isFinite(resetAt) || resetAt > now) return null
+  return new Date(resetAt + (Math.floor((now - resetAt) / WEEK_MS) + 1) * WEEK_MS).toISOString()
+}
+
 /**
  * The order the dashboard shows an account's windows in: the longest first, so
  * the weekly limit sits above the 5-hour one. Display only; anything that reads
