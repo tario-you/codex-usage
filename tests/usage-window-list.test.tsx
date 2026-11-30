@@ -4,6 +4,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import type { DashboardAccountRow } from '../src/lib/dashboard.ts'
+import { expectedWeeklyReset } from '../src/shared/rate-limit-windows.ts'
 import { UsageWindowList } from '../src/features/dashboard/usage-window-list.tsx'
 
 const NOW = Date.parse('2026-07-15T18:00:00.000Z')
@@ -71,4 +72,16 @@ test('the weekly window is listed above the 5-hour one, in the plain view and in
     const html = render(row([88, hoursFromNow(2.5)], [54, hoursFromNow(117)]), showDetails)
     assert.ok(html.indexOf('Weekly') >= 0 && html.indexOf('5-hour') > html.indexOf('Weekly'), `showDetails=${showDetails}`)
   }
+})
+
+test('a Claude weekly reset that passed names the next one on its 7-day cycle', () => {
+  const claude = { ...row([100, null], [0, hoursFromNow(-1)]), account_key: 'claude:fixture@example.test' }
+  const html = render(claude)
+  assert.match(html, /100%/)
+  assert.match(html, /est\. resets in/)
+  assert.match(html, /expected from its 7-day cycle/)
+  const at = expectedWeeklyReset({ ...claude, secondary_resets_at: hoursFromNow(-24 * 22) }, 'secondary', NOW)
+  assert.equal(at, hoursFromNow(24 * 6))
+  assert.doesNotMatch(render(row([100, null], [0, hoursFromNow(-1)])), /resets in/, 'a Codex window has no fixed cycle')
+  assert.doesNotMatch(render({ ...claude, plan_ends_at: hoursFromNow(-1) }), /resets in/, 'an ended plan has no next reset')
 })

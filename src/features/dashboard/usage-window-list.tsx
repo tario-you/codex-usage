@@ -1,6 +1,7 @@
 import type { DashboardAccountRow } from '../../lib/dashboard'
 import { formatTimestamp } from '../../shared/codex'
 import {
+  expectedWeeklyReset,
   getCurrentRateLimitWindows,
   getRateLimitWindows,
   isWeeklyWindowSpent,
@@ -30,7 +31,9 @@ export function UsageWindowList({ account, showDetails, savingUsageOverride, onS
   const isFreePlan = account.plan_type?.trim().toLowerCase() === 'free'
   return windows.length === 0 ? <span className="text-muted-foreground">N/A</span> : (
     <div className="flex flex-col gap-1">
-      {windows.map((window) => (
+      {windows.map((window) => {
+        const expected = showDetails || inactive || window.resetsAt ? null : expectedWeeklyReset(account, window.key, now)
+        return (
         <div className="flex items-center gap-2" key={window.key}>
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${
             inactive || isFreePlan ? 'bg-muted-foreground'
@@ -48,11 +51,14 @@ export function UsageWindowList({ account, showDetails, savingUsageOverride, onS
             value={window.remainingPercent}
             windowLabel={window.label}
           />
-          {window.resetsAt || showDetails ? <span className="text-xs text-muted-foreground" title={formatTimestamp(window.resetsAt)}>
+          {expected ? <span className="text-xs text-muted-foreground/70" title={`${formatTimestamp(expected)}, expected from its 7-day cycle`}>
+            est. resets {formatResetCountdown(expected)}
+          </span> : window.resetsAt || showDetails ? <span className="text-xs text-muted-foreground" title={formatTimestamp(window.resetsAt)}>
             resets {formatResetCountdown(window.resetsAt)}
           </span> : null}
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }
