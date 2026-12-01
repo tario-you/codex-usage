@@ -391,6 +391,23 @@ replaces the launcher can detach the companion; the local page reports that no
 connection is attached. Custom `CLAUDE_CONFIG_DIR` profiles need their own hook
 configuration and are not modified by this installer.
 
+For Claude sessions running over SSH, retrieve this repository on the remote
+machine and run the installer as the same login that runs those sessions:
+
+```bash
+node bin/codex-usage.js companion install --claude-only
+```
+
+This installs the same Claude hooks and preserves existing guards, permissions,
+and models. It needs no Codex launcher and starts no web service or LaunchAgent.
+Hooks apply to new sessions; an already-open prompt is unchanged. Repeated
+installation is refused instead of adding duplicate hooks. To remove only this
+installation while keeping subsequent settings edits:
+
+```bash
+node bin/codex-usage.js companion uninstall --claude-only
+```
+
 On the original live app-server connection, a failed turn with a structured
 connection or server error schedules a retry after 30 seconds, then 2 minutes,
 then 5 minutes. There are at most three attempts per task per rolling hour.

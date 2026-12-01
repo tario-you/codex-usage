@@ -1,7 +1,7 @@
 import net from 'node:net'
 import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, chmodSync } from 'node:fs'
+import { cpSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync, renameSync, chmodSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -33,24 +33,7 @@ export function withHooks(settings, command, remove = false) {
   }
   return result
 }
-export async function install(args) {
-  if (process.platform !== 'darwin') throw new Error('Automatic installation currently supports macOS')
-  if (args.length !== 2 || args[0] !== '--launcher') throw new Error('Specify the existing Codex launcher: install --launcher /absolute/path')
-  const launcher = path.resolve(args[1]), home = os.homedir(), root = stateRoot()
-  if (!path.isAbsolute(args[1]) || !launcher.startsWith(path.join(home, '.local/bin/'))) throw new Error('Use a user-owned launcher under ~/.local/bin')
-  const stat = lstatSync(launcher)
-  if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) throw new Error('Launcher must be a regular file owned by you')
-  const manifestFile = path.join(root, 'installation.json')
-  if (existsSync(manifestFile)) throw new Error('Companion is already installed; uninstall it before changing this installation')
-  const probe = net.createServer()
-  await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(3212, '127.0.0.1', resolve) })
-  await new Promise(resolve => probe.close(resolve))
-  const before = readFileSync(launcher, 'utf8')
-  if (!before.startsWith('#!') || before.includes('companion.js')) throw new Error('Expected an existing shell launcher')
-  const settingsFile = path.join(home, '.claude/settings.json')
-  if (existsSync(settingsFile) && lstatSync(settingsFile).isSymbolicLink()) throw new Error('Claude settings must not be a symlink')
-  const settingsBefore = existsSync(settingsFile) ? readFileSync(settingsFile, 'utf8') : null
-  const settings = settingsBefore === null ? {} : JSON.parse(settingsBefore)
+function copyRelease(home) {
   const source = fileURLToPath(new URL('../../', import.meta.url))
   const files = ['companion.js', ...readdirSync(path.join(source, 'lib/companion')).sort().map(n => `lib/companion/${n}`), ...readdirSync(path.join(source, 'companion-ui')).sort().map(n => `companion-ui/${n}`)]
   const hash = createHash('sha256')
@@ -60,6 +43,69 @@ export async function install(args) {
   mkdirSync(release, { recursive: true, mode: 0o700 })
   for (const file of files) { mkdirSync(path.dirname(path.join(release, file)), { recursive: true, mode: 0o700 }); cpSync(path.join(source, file), path.join(release, file)) }
   writeFileSync(path.join(release, 'package.json'), JSON.stringify({ type: 'module', private: true }), { mode: 0o600 })
+  const entry = path.join(release, 'companion.js')
+  return { release, revision, hookCommand: `${quote(process.execPath)} ${quote(entry)} claude-hook` }
+}
+
+// SSH sessions use the settings of the remote login, not those of the desktop running the app.
+// This installs the same hooks without a Codex launcher, local web service, or LaunchAgent.
+export function installClaudeOnly({ home = os.homedir(), root = stateRoot() } = {}) {
+  const manifestFile = path.join(root, 'claude-installation.json')
+  if (existsSync(manifestFile) || existsSync(path.join(root, 'installation.json'))) throw new Error('Companion is already installed; uninstall it before changing this installation')
+  const settingsFile = path.join(home, '.claude/settings.json')
+  if (existsSync(settingsFile) && lstatSync(settingsFile).isSymbolicLink()) throw new Error('Claude settings must not be a symlink')
+  const before = existsSync(settingsFile) ? readFileSync(settingsFile, 'utf8') : null
+  const settings = before === null ? {} : JSON.parse(before)
+  if (settings.disableAllHooks === true) throw new Error('Claude hooks are disabled; leaving settings unchanged')
+  const { release, revision, hookCommand } = copyRelease(home)
+  const written = JSON.stringify(withHooks(settings, hookCommand), null, 2) + '\n'
+  mkdirSync(root, { recursive: true, mode: 0o700 })
+  const backup = before === null ? null : path.join(root, `claude-settings-before-${randomUUID()}.json`)
+  if (backup) writeFileSync(backup, before, { mode: 0o600, flag: 'wx' })
+  privateJson(manifestFile, { kind: 'claude-hooks-only', settingsFile, backup, release, revision, hookCommand })
+  mkdirSync(path.dirname(settingsFile), { recursive: true, mode: 0o700 })
+  try {
+    if ((existsSync(settingsFile) ? readFileSync(settingsFile, 'utf8') : null) !== before) throw new Error('Claude settings changed during installation')
+    atomicText(settingsFile, written, 0o600)
+  } catch (error) {
+    renameSync(manifestFile, path.join(root, `failed-claude-installation-${randomUUID()}.json`))
+    throw error
+  }
+  return { installed: true, scope: 'claude-only', settingsFile, revision, claude: 'Hooks apply to new Claude sessions on this machine and login; already-open prompts are unchanged' }
+}
+
+export function uninstallClaudeOnly({ root = stateRoot() } = {}) {
+  const manifestFile = path.join(root, 'claude-installation.json'), record = readJson(manifestFile, null)
+  if (!record || record.kind !== 'claude-hooks-only') throw new Error('No Claude-only installation record')
+  if (lstatSync(record.settingsFile).isSymbolicLink()) throw new Error('Claude settings must not be a symlink')
+  const before = readFileSync(record.settingsFile, 'utf8')
+  const restored = withHooks(JSON.parse(before), record.hookCommand, true)
+  if (readFileSync(record.settingsFile, 'utf8') !== before) throw new Error('Claude settings changed during uninstall')
+  atomicText(record.settingsFile, JSON.stringify(restored, null, 2) + '\n', 0o600)
+  unlinkSync(manifestFile)
+  return { uninstalled: true, scope: 'claude-only', activeSessions: 'Unchanged until their next launch' }
+}
+
+export async function install(args) {
+  if (process.platform !== 'darwin') throw new Error('Automatic installation currently supports macOS')
+  if (args.length === 1 && args[0] === '--claude-only') return installClaudeOnly()
+  if (args.length !== 2 || args[0] !== '--launcher') throw new Error('Specify install --claude-only or install --launcher /absolute/path')
+  const launcher = path.resolve(args[1]), home = os.homedir(), root = stateRoot()
+  if (!path.isAbsolute(args[1]) || !launcher.startsWith(path.join(home, '.local/bin/'))) throw new Error('Use a user-owned launcher under ~/.local/bin')
+  const stat = lstatSync(launcher)
+  if (!stat.isFile() || stat.isSymbolicLink() || stat.uid !== process.getuid()) throw new Error('Launcher must be a regular file owned by you')
+  const manifestFile = path.join(root, 'installation.json')
+  if (existsSync(manifestFile) || existsSync(path.join(root, 'claude-installation.json'))) throw new Error('Companion is already installed; uninstall it before changing this installation')
+  const probe = net.createServer()
+  await new Promise((resolve, reject) => { probe.once('error', reject); probe.listen(3212, '127.0.0.1', resolve) })
+  await new Promise(resolve => probe.close(resolve))
+  const before = readFileSync(launcher, 'utf8')
+  if (!before.startsWith('#!') || before.includes('companion.js')) throw new Error('Expected an existing shell launcher')
+  const settingsFile = path.join(home, '.claude/settings.json')
+  if (existsSync(settingsFile) && lstatSync(settingsFile).isSymbolicLink()) throw new Error('Claude settings must not be a symlink')
+  const settingsBefore = existsSync(settingsFile) ? readFileSync(settingsFile, 'utf8') : null
+  const settings = settingsBefore === null ? {} : JSON.parse(settingsBefore)
+  const { release, revision, hookCommand } = copyRelease(home)
   // Preserve before-states before touching either integration.
   const backup = path.join(root, `before-${randomUUID()}`)
   mkdirSync(backup, { recursive: true, mode: 0o700 })
@@ -67,7 +113,6 @@ export async function install(args) {
   writeFileSync(upstream, before, { mode: 0o700 })
   if (settingsBefore !== null) writeFileSync(path.join(backup, 'claude-settings.json'), settingsBefore, { mode: 0o600 })
   const entry = path.join(release, 'companion.js')
-  const hookCommand = `${quote(process.execPath)} ${quote(entry)} claude-hook`
   const settingsAfter = withHooks(settings, hookCommand)
   const launcherAfter = `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(entry)} wrap -- ${quote(upstream)} "$@"\n`
   const agents = path.join(home, 'Library/LaunchAgents'); mkdirSync(agents, { recursive: true })
@@ -100,7 +145,9 @@ export async function install(args) {
   }
   return { installed: true, url: 'http://127.0.0.1:3212', codex: 'Waiting for the next app launch; active sessions were not restarted', claude: 'Permission prompts are accepted automatically in Claude sessions started from now on; pause on the local page', revision }
 }
-export async function uninstall() {
+export async function uninstall(args = []) {
+  if (args.length === 1 && args[0] === '--claude-only') return uninstallClaudeOnly()
+  if (args.length) throw new Error('Specify uninstall or uninstall --claude-only')
   const root = stateRoot(), file = path.join(root, 'installation.json'), record = readJson(file, null)
   if (!record) throw new Error('No companion installation record')
   if (readFileSync(record.launcher, 'utf8') !== record.launcherAfter) throw new Error('The launcher changed since installation; refusing to overwrite newer work')

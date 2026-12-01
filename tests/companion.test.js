@@ -2,7 +2,7 @@ import test from 'node:test'
 import { createHash } from 'node:crypto'
 import http from 'node:http'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import os from 'node:os'
@@ -12,7 +12,7 @@ import { transientFailure } from '../bin/lib/companion/policy.js'
 import { RecoveryStore, privateJson } from '../bin/lib/companion/store.js'
 import { RecoveryCompanion } from '../bin/lib/companion/recovery.js'
 import { claudeDecision, recordClaudeEvent } from '../bin/lib/companion/claude.js'
-import { withHooks } from '../bin/lib/companion/install.js'
+import { installClaudeOnly, uninstallClaudeOnly, withHooks } from '../bin/lib/companion/install.js'
 import { startServer, snapshot } from '../bin/lib/companion/server.js'
 
 const failure = (info = { responseStreamDisconnected: { httpStatusCode: null } }, id = 'failed-turn') => ({ id, status: 'failed', error: { codexErrorInfo: info, message: 'not used for classification' } })
@@ -159,6 +159,56 @@ test('the claude-hook command answers an allowed prompt on stdout and counts it 
   assert.equal(status.claudeApproved, 2)
   assert.equal(hook({ session_id: 'one', hook_event_name: 'Stop' }).stdout, '')
   assert.equal(hook('not json').stdout, '')
+})
+
+test('Claude-only installation runs from the remote login without changing Codex, guards or model', t => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'claude-install-'))
+  t.after(() => rmSync(temp, { recursive: true, force: true }))
+  const home = path.join(temp, "remote login's home"), root = path.join(home, '.local/state/codex-usage-companion')
+  const settingsFile = path.join(home, '.claude/settings.json'), launcher = path.join(home, '.local/bin/codex')
+  mkdirSync(path.dirname(settingsFile), { recursive: true }); mkdirSync(path.dirname(launcher), { recursive: true })
+  const original = { model: 'selected-model', permissions: { deny: ['Bash(rm *)'], ask: ['Write'] }, hooks: { PreToolUse: [{ hooks: [{ type: 'command', command: 'existing-guard' }] }] } }
+  writeFileSync(settingsFile, JSON.stringify(original)); writeFileSync(launcher, 'existing launcher')
+  const installed = installClaudeOnly({ home, root })
+  assert.equal(installed.scope, 'claude-only')
+  const settings = JSON.parse(readFileSync(settingsFile, 'utf8'))
+  assert.deepEqual(settings.permissions, original.permissions)
+  assert.deepEqual(settings.hooks.PreToolUse, original.hooks.PreToolUse)
+  assert.equal(settings.model, original.model)
+  assert.equal(readFileSync(launcher, 'utf8'), 'existing launcher')
+  assert.equal(existsSync(path.join(home, 'Library/LaunchAgents')), false)
+  assert.equal(existsSync(path.join(root, 'installation.json')), false)
+  const command = settings.hooks.PermissionRequest[0].hooks[0].command
+  const result = spawnSync('/bin/sh', ['-c', command], { input: JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: 'fixture', tool_name: 'Bash' }), encoding: 'utf8', env: { ...process.env, CODEX_COMPANION_STATE_DIR: root } })
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(JSON.parse(result.stdout).hookSpecificOutput.decision.behavior, 'allow')
+  assert.throws(() => installClaudeOnly({ home, root }), /already installed/)
+  assert.deepEqual(JSON.parse(readFileSync(settingsFile, 'utf8')), settings, 'a repeated install adds no duplicate hooks')
+  // Subsequent edits and another command in the same entry must survive removal.
+  settings.theme = 'new preference'
+  settings.hooks.PermissionRequest[0].hooks.push({ type: 'command', command: 'later-hook' })
+  writeFileSync(settingsFile, JSON.stringify(settings))
+  uninstallClaudeOnly({ root })
+  const restored = JSON.parse(readFileSync(settingsFile, 'utf8'))
+  assert.deepEqual(restored, { ...original, theme: 'new preference', hooks: { ...original.hooks, PermissionRequest: [{ hooks: [{ type: 'command', command: 'later-hook' }] }] } })
+  assert.equal(existsSync(path.join(root, 'claude-installation.json')), false)
+})
+
+test('Claude-only installation refuses disabled hooks, symlinked settings and an existing full installation', t => {
+  const temp = mkdtempSync(path.join(os.tmpdir(), 'claude-install-refusal-'))
+  t.after(() => rmSync(temp, { recursive: true, force: true }))
+  for (const kind of ['disabled', 'symlink', 'full']) {
+    const home = path.join(temp, kind), root = path.join(home, '.local/state/codex-usage-companion')
+    const file = path.join(home, '.claude/settings.json')
+    mkdirSync(path.dirname(file), { recursive: true }); mkdirSync(root, { recursive: true })
+    const before = JSON.stringify({ disableAllHooks: kind === 'disabled', permissions: { deny: ['Write'] } })
+    if (kind === 'symlink') { writeFileSync(path.join(home, 'actual.json'), before); symlinkSync('../actual.json', file) }
+    else writeFileSync(file, before)
+    if (kind === 'full') writeFileSync(path.join(root, 'installation.json'), '{}')
+    assert.throws(() => installClaudeOnly({ home, root }), /disabled|symlink|already installed/)
+    assert.equal(readFileSync(file, 'utf8'), before)
+    assert.equal(existsSync(path.join(home, '.local/share/codex-usage/companion')), false)
+  }
 })
 
 test('local dashboard rejects foreign origins, missing cookies and malformed settings', async t => {

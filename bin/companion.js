@@ -15,8 +15,8 @@ try {
     await runClaudeHook()
   } else if (command === 'install' || command === 'uninstall') {
     const { install, uninstall } = await import('./lib/companion/install.js')
-    console.log(JSON.stringify(command === 'install' ? await install(args) : await uninstall(), null, 2))
-  } else throw new Error('Usage: codex-usage companion [serve | install --launcher /absolute/path | uninstall | claude-hook | wrap -- COMMAND ARGS...]')
+    console.log(JSON.stringify(command === 'install' ? await install(args) : await uninstall(args), null, 2))
+  } else throw new Error('Usage: codex-usage companion [serve | install --claude-only | install --launcher /absolute/path | uninstall [--claude-only] | claude-hook | wrap -- COMMAND ARGS...]')
 } catch (error) {
   console.error(error.message); process.exitCode = 1
 }

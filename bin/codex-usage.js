@@ -1587,7 +1587,7 @@ function waitForTermination(cleanup) {
 
 function printUsage() {
   console.log('Usage:')
-  console.log('  codex-usage companion [serve | install --launcher <path> | uninstall]')
+  console.log('  codex-usage companion [serve | install --claude-only | install --launcher <path> | uninstall [--claude-only]]')
   console.log('  codex-usage connect [--site <url>] [--watch] [--codex-home <path>] [--label <name>]')
   console.log('  codex-usage pair <pair-url> [--watch] [--codex-home <path>] [--label <name>]')
   console.log('  codex-usage browser-agent [--codex-home <path>]')
