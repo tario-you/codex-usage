@@ -3,15 +3,12 @@ import {
   useEffectEvent,
   useState,
   type ComponentProps,
-  type ReactNode,
 } from 'react'
 import { WeeklyUsageHistoryPanel } from './weekly-usage-history-panel'
 import { useQuery } from '@tanstack/react-query'
 import type { Session, UserIdentity } from '@supabase/supabase-js'
 import {
   Pencil,
-  Plus,
-  Trash2,
   CircleHelp,
   AlertTriangle,
   Check,
@@ -67,11 +64,7 @@ import {
   DASHBOARD_CONNECTED_QUERY_KEY,
 } from '@/shared/cli'
 import { formatRelativeTimestamp, formatTimestamp, isFreshTimestamp } from '@/shared/codex'
-import {
-  getRateLimitWindows,
-  longestWindowFirst,
-  type RateLimitWindowKey,
-} from '@/shared/rate-limit-windows'
+import { type RateLimitWindowKey } from '@/shared/rate-limit-windows'
 import {
   buildDashboardAuthReturnUrl,
   getPreferredDashboardHref,
@@ -80,27 +73,25 @@ import {
 
 import { ResetPlanPanel } from './reset-plan-panel'
 import { orderAccountsForUse, unusableReason } from './reset-plan'
-import { subscriptionEnd } from './reset-credit-choice'
-import { NoteEditor, NoteSecret } from './account-notes'
+import { NoteEditor } from './account-notes'
 import { AccountBrowserLink } from './account-browser-link'
 import { AutoSwitchCheck } from './auto-switch-check'
 import { BrowserSessionPreference } from './browser-session-preference'
 import { PlanEndDate } from './plan-end-date'
+import { calendarDays } from './plan-end'
 import { UsePlanControl } from './plan-switch'
 import { planSwitchTarget, usePlanSwitchState, type PlanSwitchDevice } from './plan-switch-state'
 import { ConnectPlanForm, RepairSignInsBanner } from './repair-signins'
 import { ReconnectSignIn } from './reconnect-signin'
 import { expiredEmailSet, ownConnectionStatus, type RepairDevice, useRepairState } from './repair-signins-state'
 import { useAccountNotes, type AccountNotesController } from './account-notes-state'
-import { accountNoteKey, accountNoteProvider, normalizeNoteEmail, noteKey } from './account-note-identity'
+import { accountNoteKey, accountNoteProvider } from './account-note-identity'
 import { SharedLoginPanel } from './shared-login-panel'
 import { GettingStartedPanel } from './getting-started-panel'
 import { SwitchHistoryPanel } from './switch-history-panel'
 import { ReaderGrantPanel } from './reader-grant-panel'
 import { takePendingReaderGrant, type PendingReaderGrant } from './reader-grant'
-import { RemainingPercentageEditor } from './remaining-percentage-editor'
 import { UsageWindowList } from './usage-window-list'
-import { formatResetCountdown } from './reset-countdown'
 import { filterUsageAccounts, readUsageVisibility, saveUsageVisibility, type UsageVisibility } from './usage-provider-visibility'
 
 interface PairingCommandState {
@@ -152,7 +143,6 @@ export function DashboardPage() {
   const [isAcceptingInvite, setIsAcceptingInvite] = useState(false)
   const [showGuide, setShowGuide] = useState(false)
   const [showSetup, setShowSetup] = useState(false)
-  const [showDetails, setShowDetails] = useState(false)
   const [readerGrant, setReaderGrant] = useState<PendingReaderGrant | null>(() =>
     typeof window === 'undefined' ? null : takePendingReaderGrant(window.location.href, window.sessionStorage, (url) => window.history.replaceState({}, '', url)),
   )
@@ -1314,9 +1304,6 @@ export function DashboardPage() {
                           {summary.mostRecentSync
                             ? formatRelativeTimestamp(summary.mostRecentSync)
                             : 'never'}
-                          {showDetails && summary.staleAccounts > 0
-                            ? ` · ${summary.staleAccounts} stale`
-                            : ''}
                           {summary.syncStopped ? (
                             <span className="text-destructive font-medium">
                               {' '}· sync stopped: no new reading for over an hour
@@ -1325,9 +1312,6 @@ export function DashboardPage() {
                         </CardDescription>
                       </div>
                       <div className="flex items-center gap-2">
-                        <Button aria-pressed={showDetails} onClick={() => setShowDetails((value) => !value)} size="sm" type="button" variant="ghost">
-                          {showDetails ? 'Hide details' : 'Details'}
-                        </Button>
                         <Button
                           className="shrink-0"
                           size="sm"
@@ -1367,7 +1351,8 @@ export function DashboardPage() {
                       {accounts.length > 0 ? (
                         <>
                           <WeeklyUsageHistoryPanel
-                            accounts={accounts}
+                            accounts={orderedAccounts}
+                            now={usageOrderNow}
                             errorMessage={
                               weeklyUsageHistoryQuery.error?.message ?? null
                             }
@@ -1396,7 +1381,6 @@ export function DashboardPage() {
                               accounts={displayedAccounts}
                               unusableIds={unusableIds}
                               usageVisibility={usageVisibility}
-                              showDetails={showDetails}
                               repairDevices={repairState.data}
                               notes={accountNotes}
                               onSaveUsageOverride={handleSaveUsageOverride}
@@ -1416,7 +1400,6 @@ export function DashboardPage() {
                               accounts={displayedAccounts}
                               unusableIds={unusableIds}
                               usageVisibility={usageVisibility}
-                              showDetails={showDetails}
                               repairDevices={repairState.data}
                               notes={accountNotes}
                               onSaveUsageOverride={handleSaveUsageOverride}
@@ -1660,58 +1643,45 @@ function getAccountIdentityLines(account: DashboardAccountRow) {
   return { primary, secondary }
 }
 
-/** Usage-limit reset credits the account owns, from the latest snapshot; a dot when the sync never carried them. */
-/** Switchboard's cancelled flag: the plan ends then, so its reset credit goes first before that. */
-function SubscriptionEnd({ rawRateLimits }: { rawRateLimits: unknown }) {
-  const endsAt = subscriptionEnd(rawRateLimits)
-  if (endsAt == null) return null
+
+
+/** Owner tools on a row, shown on hover: passwords and note, and unlink. */
+function RowTools({ account, notes, note, unlinkingAccountId, onUnlinkAccount }: {
+  account: DashboardAccountRow
+  notes: AccountNotesController | null
+  note: { note?: string | null } | undefined
+  unlinkingAccountId: string | null
+  onUnlinkAccount: (account: DashboardAccountRow) => void
+}) {
   return (
-    <span className="text-[10px] leading-4 text-muted-foreground" title="Marked cancelled in Switchboard">
-      cancelled, ends {new Date(endsAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+    <span className="inline-flex items-center gap-0.5 pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-within:opacity-100">
+      {notes && account.email ? (
+        <Button
+          aria-label={`Edit passwords and note for ${account.email}`}
+          className="size-6 text-muted-foreground"
+          disabled={notes.busy}
+          onClick={() => notes.startEdit(account.email as string, accountNoteProvider(account))}
+          size="icon"
+          title={note ? 'Edit passwords and note' : 'Add passwords and note'}
+          type="button"
+          variant="ghost"
+        >
+          <Pencil className="size-3.5" />
+        </Button>
+      ) : null}
+      <UnlinkAccountButton
+        disabled={Boolean(unlinkingAccountId)}
+        isUnlinking={unlinkingAccountId === account.id}
+        onClick={() => onUnlinkAccount(account)}
+      />
     </span>
   )
 }
 
-function ResetCreditsValue({ account }: { account: DashboardAccountRow }) {
-  const raw = account.raw_rate_limits as { resetCredits?: { available?: unknown } } | null
-  const available = raw?.resetCredits?.available
-  const value = typeof available === 'number' ? available : null
-
-  return (
-    <span
-      className={
-        value == null
-          ? 'text-muted-foreground'
-          : value === 0
-            ? 'text-red-500'
-            : 'text-blue-500'
-      }
-    >
-      {value ?? '·'}
-    </span>
-  )
-}
-
-function AccountTable({
-  accounts,
-  unusableIds,
-  usageVisibility,
-  showDetails,
-  repairDevices,
-  notes,
-  onSaveUsageOverride,
-  planSwitchDevice,
-  primaryInviter,
-  onUnlinkAccount,
-  savingUsageOverride,
-  session,
-  unlinkingAccountId,
-  now,
-}: {
+interface AccountListProps {
   unusableIds: Set<string | null>
   accounts: DashboardAccountRow[]
   usageVisibility: UsageVisibility
-  showDetails: boolean
   repairDevices: RepairDevice[] | undefined
   notes: AccountNotesController | null
   onSaveUsageOverride: (
@@ -1726,58 +1696,68 @@ function AccountTable({
   session: Session
   unlinkingAccountId: string | null
   now: number
+}
+
+/** One line under the email, only when something needs him: a stale reading, a sign-in to redo, a shared plan. */
+function AccountFlags({ account, isUnusable, repairDevices, primaryInviter, session, now }: {
+  account: DashboardAccountRow
+  isUnusable: boolean
+  repairDevices: RepairDevice[] | undefined
+  primaryInviter: DashboardInviterRow | null
+  session: Session
+  now: number
 }) {
-  const columnCount = showDetails ? (notes ? 9 : 6) : usageVisibility.codex ? 3 : 2
-  const accountKeys = new Set(accounts.filter((account) => account.access_scope === 'owned').map(accountNoteKey))
-  const noteOnly = notes ? notes.notes.filter((note) => usageVisibility[note.provider] && !accountKeys.has(noteKey(note.email, note.provider))) : []
-  const suggestedAccounts = notes
-    ? accounts
-        .filter((account) => account.access_scope === 'owned' && account.email && !notes.byAccount.has(accountNoteKey(account)))
-    : []
-  const emailSuggestions = [...new Set(suggestedAccounts.map((account) => normalizeNoteEmail(account.email)))]
+  const isOwnedAccount = account.access_scope === 'owned'
+  const stale = account.last_snapshot_at && !isFreshTimestamp(account.last_snapshot_at)
+  const reason = isUnusable ? unusableReason(account, now) : null
+  if (!stale && !reason && isOwnedAccount && !repairDevices?.length) return null
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-muted-foreground">
+      {reason ? <span>{reason}</span> : stale ? (
+        <span title={formatTimestamp(account.last_snapshot_at)}>read {formatRelativeTimestamp(account.last_snapshot_at).toLowerCase()}</span>
+      ) : null}
+      {isOwnedAccount && !isUnusable ? (
+        <ReconnectSignIn devices={repairDevices} email={account.email} session={session} lastUpdate={account.last_snapshot_at} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
+      ) : null}
+      {!isOwnedAccount ? <SharedAccessNote inviter={primaryInviter} /> : null}
+    </div>
+  )
+}
+
+function AccountTable({
+  accounts,
+  unusableIds,
+  usageVisibility,
+  repairDevices,
+  notes,
+  onSaveUsageOverride,
+  planSwitchDevice,
+  primaryInviter,
+  onUnlinkAccount,
+  savingUsageOverride,
+  session,
+  unlinkingAccountId,
+  now,
+}: AccountListProps) {
+  const days = calendarDays(accounts.filter((account) => !unusableIds.has(account.id)), now)
+  const columnCount = 4
   const editorRow = (key: string) =>
     notes ? (
-      <TableRow key={key} hidden={!showDetails}>
+      <TableRow key={key}>
         <TableCell className="px-4 py-2" colSpan={columnCount}>
-          <NoteEditor controller={notes} emailSuggestions={emailSuggestions} />
+          <NoteEditor controller={notes} emailSuggestions={[]} />
         </TableCell>
       </TableRow>
     ) : null
 
   return (
-    <Table className={showDetails ? (notes ? 'min-w-[1120px]' : 'min-w-[800px]') : 'min-w-[640px]'}>
-      <TableHeader className="bg-muted/50">
-        <TableRow className="hover:bg-muted/50">
-          <TableHead hidden={!showDetails} className="h-8 w-8 px-3 text-right text-xs">#</TableHead>
-          <TableHead className="h-8 px-4 text-xs">Account</TableHead>
-          <TableHead hidden={!showDetails} className="h-8 text-xs">Synced</TableHead>
-          <TableHead className="h-8 text-xs">Remaining</TableHead>
-          <TableHead hidden={!showDetails} className="h-8 text-xs" title="Usage-limit reset credits the account owns">Resets</TableHead>
-          {notes ? (
-            <>
-              <TableHead hidden={!showDetails} className="h-8 text-xs" title="The ChatGPT or Claude password for this login">Password</TableHead>
-              <TableHead hidden={!showDetails} className="h-8 text-xs">Google</TableHead>
-              <TableHead hidden={!showDetails} className="h-8 text-xs">Note</TableHead>
-            </>
-          ) : null}
-          <TableHead hidden={!showDetails && !usageVisibility.codex} className="h-8 w-16 px-4 text-right">
-            {showDetails && notes ? (
-              <Button
-                aria-label="Add a note for another email"
-                className="size-6"
-                disabled={notes.busy || notes.adding || !(usageVisibility.codex || usageVisibility.claude)}
-                onClick={() => notes.startAdd(emailSuggestions[0] ?? '', suggestedAccounts[0] ? accountNoteProvider(suggestedAccounts[0]) : usageVisibility.codex ? 'codex' : 'claude')}
-                size="icon"
-                title="Add a note for another email"
-                type="button"
-                variant="ghost"
-              >
-                <Plus className="size-3.5" />
-              </Button>
-            ) : (
-              <span className="sr-only">Switch</span>
-            )}
-          </TableHead>
+    <Table className="min-w-[720px]">
+      <TableHeader>
+        <TableRow className="hover:bg-transparent">
+          <TableHead className="h-8 px-4 text-xs font-normal text-muted-foreground">Account</TableHead>
+          <TableHead className="h-8 text-xs font-normal text-muted-foreground" title="One square per day from today. Filled: the plan works. Ringed: weekly room refills.">Days left</TableHead>
+          <TableHead className="h-8 text-xs font-normal text-muted-foreground">Remaining</TableHead>
+          <TableHead className="h-8 w-24 px-4"><span className="sr-only">Actions</span></TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -1788,147 +1768,45 @@ function AccountTable({
             </TableCell>
           </TableRow>
         ) : null}
-        {accounts.map((account, index) => {
+        {accounts.map((account) => {
           const identity = getAccountIdentityLines(account)
           const isOwnedAccount = account.access_scope === 'owned'
-          const isUnlinking = unlinkingAccountId === account.id
+          const isUnusable = unusableIds.has(account.id)
           const note = notes && isOwnedAccount ? notes.byAccount.get(accountNoteKey(account)) : undefined
           if (notes && isOwnedAccount && account.email && notes.isEditing(account.email, accountNoteProvider(account))) {
             return editorRow(account.id)
           }
 
           return (
-            <TableRow key={account.id}>
-              <TableCell hidden={!showDetails} className="px-3 py-1.5 text-right text-xs text-muted-foreground tabular-nums">
-                {unusableIds.has(account.id) ? <span title={unusableReason(account, now) ?? undefined}>·</span> : index + 1}
-              </TableCell>
-              <TableCell className="px-4 py-1.5">
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <span title={[identity.secondary, formatPlanLine(account)].filter(Boolean).join(' · ')}>
-                    <AccountBrowserLink account={account} session={session} hasGoogleCredential={Boolean(note?.googlePassword)} showMethodSelector={showDetails}>
+            <TableRow key={account.id} className={`group/row ${isUnusable ? 'opacity-50' : ''}`}>
+              <TableCell className="px-4 py-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate" title={[identity.secondary, formatPlanLine(account)].filter(Boolean).join(' · ')}>
+                    <AccountBrowserLink account={account} session={session} hasGoogleCredential={Boolean(note?.googlePassword)} showMethodSelector={false}>
                       {identity.primary}
                     </AccountBrowserLink>
                   </span>
                   <AutoSwitchCheck metadata={account.metadata} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
-                  {isClaudeAccount(account) && (showDetails || (usageVisibility.codex && usageVisibility.claude)) ? <ClaudeBadge /> : null}
-                  {account.plan_type ? (
-                    <span className="text-[10px] uppercase leading-4 text-muted-foreground">
-                      {account.plan_type}
-                    </span>
-                  ) : null}
-                  <PlanEndDate account={account} canEdit={showDetails && isOwnedAccount} now={now} session={session} />
-                  {!showDetails && account.last_snapshot_at && !isFreshTimestamp(account.last_snapshot_at) ? (
-                    <span className="text-[10px] leading-4 text-muted-foreground" title={formatTimestamp(account.last_snapshot_at)}>
-                      read {formatRelativeTimestamp(account.last_snapshot_at).toLowerCase()}
-                    </span>
-                  ) : null}
-                  {showDetails ? <SubscriptionEnd rawRateLimits={account.raw_rate_limits} /> : null}
-                  {showDetails && isOwnedAccount && !unusableIds.has(account.id) ? (
-                    <ReconnectSignIn devices={repairDevices} email={account.email} session={session} lastUpdate={account.last_snapshot_at} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
-                  ) : null}
-                  {!isOwnedAccount ? (
-                    <SharedAccessNote inviter={primaryInviter} />
-                  ) : null}
+                  {isClaudeAccount(account) && usageVisibility.codex && usageVisibility.claude ? <ClaudeBadge /> : null}
                 </div>
+                <AccountFlags account={account} isUnusable={isUnusable} repairDevices={repairDevices} primaryInviter={primaryInviter} session={session} now={now} />
               </TableCell>
-              <TableCell hidden={!showDetails} className="py-1.5">
-                <p
-                  className="text-sm text-foreground"
-                  title={formatTimestamp(account.last_snapshot_at)}
-                >
-                  {formatRelativeTimestamp(account.last_snapshot_at)}
-                </p>
+              <TableCell className="py-2">
+                <PlanEndDate account={account} canEdit={isOwnedAccount} days={days} now={now} session={session} />
               </TableCell>
-              <TableCell className="py-1.5">
-                <UsageWindowList account={account} inactive={unusableIds.has(account.id)} showDetails={showDetails} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
-                {unusableIds.has(account.id) ? <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">{unusableReason(account, now)}</p> : null}
+              <TableCell className="py-2">
+                <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} showResets={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
               </TableCell>
-              <TableCell hidden={!showDetails} className="py-1.5 text-xs tabular-nums">
-                <ResetCreditsValue account={account} />
-              </TableCell>
-              {notes ? (
-                <>
-                  <TableCell hidden={!showDetails} className="py-1.5">
-                    {isOwnedAccount ? <NoteSecret controller={notes} field="chatgptPassword" note={note} /> : null}
-                  </TableCell>
-                  <TableCell hidden={!showDetails} className="py-1.5">
-                    {isOwnedAccount ? <NoteSecret controller={notes} field="googlePassword" note={note} /> : null}
-                  </TableCell>
-                  <TableCell hidden={!showDetails} className="max-w-[16rem] py-1.5">
-                    {isOwnedAccount ? (
-                      <p className="truncate text-xs" title={note?.note ?? ''}>
-                        {note?.note ?? <span className="text-muted-foreground">·</span>}
-                      </p>
-                    ) : null}
-                  </TableCell>
-                </>
-              ) : null}
-              <TableCell hidden={!showDetails && !usageVisibility.codex} className="px-4 py-1.5 text-right">
-                {isOwnedAccount && !isClaudeAccount(account) ? unusableIds.has(account.id) ? <span className="text-xs text-muted-foreground">unusable</span> : account.plan_type === 'free' || account.plan_type === 'free_workspace' ? <span className="text-xs text-muted-foreground">free plan</span> : <UsePlanControl device={planSwitchDevice} email={account.email} session={session} /> : null}
-                {showDetails && isOwnedAccount ? (
-                  <span className="ml-2 inline-flex items-center gap-0.5">
-                    {notes && account.email ? (
-                      <Button
-                        aria-label={`Edit passwords and note for ${account.email}`}
-                        className="size-6"
-                        disabled={notes.busy}
-                        onClick={() => notes.startEdit(account.email as string, accountNoteProvider(account))}
-                        size="icon"
-                        title={note ? 'Edit passwords and note' : 'Add passwords and note'}
-                        type="button"
-                        variant="ghost"
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                    ) : null}
-                    <UnlinkAccountButton
-                      disabled={Boolean(unlinkingAccountId)}
-                      isUnlinking={isUnlinking}
-                      onClick={() => onUnlinkAccount(account)}
-                    />
-                  </span>
+              <TableCell className="px-4 py-2 text-right whitespace-nowrap">
+                {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && account.plan_type !== 'free' && account.plan_type !== 'free_workspace'
+                  ? <UsePlanControl device={planSwitchDevice} email={account.email} session={session} /> : null}
+                {isOwnedAccount ? (
+                  <RowTools account={account} notes={notes} note={note} unlinkingAccountId={unlinkingAccountId} onUnlinkAccount={onUnlinkAccount} />
                 ) : null}
               </TableCell>
             </TableRow>
           )
         })}
-        {notes
-          ? noteOnly.map((note) =>
-              notes.isEditing(note.email, note.provider) ? (
-                editorRow(`note:${noteKey(note.email, note.provider)}`)
-              ) : (
-                <TableRow hidden={!showDetails} key={`note:${noteKey(note.email, note.provider)}`}>
-                  <TableCell className="px-3 py-1.5" />
-                  <TableCell className="px-4 py-1.5">
-                    <p className="truncate font-mono text-xs" title={note.email}>
-                      {note.email} · {note.provider === 'claude' ? 'Claude' : 'Codex'}
-                    </p>
-                  </TableCell>
-                  <TableCell className="py-1.5 text-xs text-muted-foreground">note only</TableCell>
-                  <TableCell className="py-1.5 text-xs text-muted-foreground">·</TableCell>
-                  <TableCell className="py-1.5 text-xs text-muted-foreground">·</TableCell>
-                  <TableCell className="py-1.5"><NoteSecret controller={notes} field="chatgptPassword" note={note} /></TableCell>
-                  <TableCell className="py-1.5"><NoteSecret controller={notes} field="googlePassword" note={note} /></TableCell>
-                  <TableCell hidden={!showDetails} className="max-w-[16rem] py-1.5">
-                    <p className="truncate text-xs" title={note.note ?? ''}>
-                      {note.note ?? <span className="text-muted-foreground">·</span>}
-                    </p>
-                  </TableCell>
-                  <TableCell className="px-4 py-1.5 text-right">
-                    <span className="inline-flex items-center gap-0.5">
-                      <Button aria-label={`Edit ${note.provider} ${note.email}`} className="size-6" disabled={notes.busy} onClick={() => notes.startEdit(note.email, note.provider)} size="icon" type="button" variant="ghost">
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button aria-label={`Remove ${note.provider} ${note.email}`} className="size-6" disabled={notes.busy} onClick={() => void notes.remove(note.email, note.provider)} size="icon" type="button" variant="ghost">
-                        <Trash2 className="size-3.5" />
-                      </Button>
-                    </span>
-                  </TableCell>
-                </TableRow>
-              ),
-            )
-          : null}
-        {notes?.adding ? editorRow('note:new') : null}
       </TableBody>
     </Table>
   )
@@ -1938,7 +1816,6 @@ function AccountSummaryList({
   accounts,
   unusableIds,
   usageVisibility,
-  showDetails,
   repairDevices,
   notes,
   onSaveUsageOverride,
@@ -1949,181 +1826,42 @@ function AccountSummaryList({
   session,
   unlinkingAccountId,
   now,
-}: {
-  unusableIds: Set<string | null>
-  accounts: DashboardAccountRow[]
-  usageVisibility: UsageVisibility
-  showDetails: boolean
-  repairDevices: RepairDevice[] | undefined
-  notes: AccountNotesController | null
-  onSaveUsageOverride: (
-    account: DashboardAccountRow,
-    windowKey: RateLimitWindowKey,
-    remainingPercent: number,
-  ) => Promise<boolean>
-  planSwitchDevice: PlanSwitchDevice | null
-  primaryInviter: DashboardInviterRow | null
-  onUnlinkAccount: (account: DashboardAccountRow) => void
-  savingUsageOverride: string | null
-  session: Session
-  unlinkingAccountId: string | null
-  now: number
-}) {
+}: AccountListProps) {
+  const days = calendarDays(accounts.filter((account) => !unusableIds.has(account.id)), now)
   return (
     <div className="divide-y divide-border">
       {accounts.map((account) => {
         const identity = getAccountIdentityLines(account)
-        const limitWindows = longestWindowFirst(getRateLimitWindows(account))
         const isOwnedAccount = account.access_scope === 'owned'
-        const isUnlinking = unlinkingAccountId === account.id
+        const isUnusable = unusableIds.has(account.id)
+        const note = notes && isOwnedAccount ? notes.byAccount.get(accountNoteKey(account)) : undefined
+        if (notes && isOwnedAccount && account.email && notes.isEditing(account.email, accountNoteProvider(account))) {
+          return <div key={account.id} className="px-4 py-2.5"><NoteEditor controller={notes} /></div>
+        }
 
         return (
-          <div key={account.id} className="space-y-2 px-4 py-2.5">
+          <div key={account.id} className={`group/row space-y-1.5 px-4 py-2.5 ${isUnusable ? 'opacity-50' : ''}`}>
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
-                <p className="flex flex-wrap items-baseline gap-x-2 font-medium text-foreground">
-                  <AccountBrowserLink account={account} session={session} hasGoogleCredential={Boolean(notes?.byAccount.get(accountNoteKey(account))?.googlePassword)} showMethodSelector={showDetails}>{identity.primary}</AccountBrowserLink>
+                <p className="flex flex-wrap items-center gap-x-1.5 font-medium text-foreground">
+                  <AccountBrowserLink account={account} session={session} hasGoogleCredential={Boolean(note?.googlePassword)} showMethodSelector={false}>{identity.primary}</AccountBrowserLink>
                   <AutoSwitchCheck metadata={account.metadata} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
-                  {isClaudeAccount(account) && (showDetails || (usageVisibility.codex && usageVisibility.claude)) ? <ClaudeBadge /> : null}
+                  {isClaudeAccount(account) && usageVisibility.codex && usageVisibility.claude ? <ClaudeBadge /> : null}
                 </p>
-                <PlanEndDate account={account} canEdit={showDetails && isOwnedAccount} now={now} session={session} />
-                {showDetails && identity.secondary ? (
-                  <p className="truncate text-sm text-muted-foreground">
-                    {identity.secondary}
-                  </p>
-                ) : null}
-                {showDetails && isOwnedAccount && !unusableIds.has(account.id) ? (
-                  <ReconnectSignIn devices={repairDevices} email={account.email} session={session} lastUpdate={account.last_snapshot_at} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
-                ) : null}
-                {isOwnedAccount && !isClaudeAccount(account) ? (
-                  <p className="mt-1">
-                    {unusableIds.has(account.id) ? <span className="text-xs text-muted-foreground">unusable</span> : account.plan_type === 'free' || account.plan_type === 'free_workspace' ? <span className="text-xs text-muted-foreground">free plan</span> : <UsePlanControl device={planSwitchDevice} email={account.email} session={session} />}
-                  </p>
-                ) : null}
-                {!isOwnedAccount ? (
-                  <SharedAccessNote inviter={primaryInviter} />
-                ) : null}
+                <AccountFlags account={account} isUnusable={isUnusable} repairDevices={repairDevices} primaryInviter={primaryInviter} session={session} now={now} />
               </div>
-              {showDetails && isOwnedAccount ? (
-                <UnlinkAccountButton
-                  disabled={Boolean(unlinkingAccountId)}
-                  isUnlinking={isUnlinking}
-                  onClick={() => onUnlinkAccount(account)}
-                />
+              {isOwnedAccount ? (
+                <RowTools account={account} notes={notes} note={note} unlinkingAccountId={unlinkingAccountId} onUnlinkAccount={onUnlinkAccount} />
               ) : null}
             </div>
-
-            <div hidden={showDetails}>
-              <UsageWindowList account={account} inactive={unusableIds.has(account.id)} showDetails={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
-                {unusableIds.has(account.id) ? <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">{unusableReason(account, now)}</p> : null}
-            </div>
-            <dl hidden={!showDetails} className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-              <MetaField
-                label="Snapshot"
-                value={formatRelativeTimestamp(account.last_snapshot_at)}
-              />
-              <MetaField label="Resets" value={<ResetCreditsValue account={account} />} />
-              <MetaField
-                label="Plan first seen"
-                value={formatPlanObservedAt(account)}
-              />
-              {limitWindows.length > 0 ? (
-                limitWindows.flatMap((window) => [
-                  <MetaField
-                    key={`${window.key}-remaining`}
-                    label={`${window.label} remaining`}
-                    value={
-                      <RemainingPercentageEditor
-                        canEdit={isOwnedAccount}
-                        isOverridden={
-                          window.key === 'primary'
-                            ? account.primary_remaining_overridden
-                            : account.secondary_remaining_overridden
-                        }
-                        isSaving={
-                          savingUsageOverride === `${account.id}:${window.key}`
-                        }
-                        onSave={(value) =>
-                          onSaveUsageOverride(account, window.key, value)
-                        }
-                        value={window.remainingPercent}
-                        windowLabel={window.label}
-                      />
-                    }
-                  />,
-                  <MetaField
-                    key={`${window.key}-reset`}
-                    label={`${window.label} reset`}
-                    value={`${formatResetCountdown(window.resetsAt)} · ${formatTimestamp(window.resetsAt)}`.replace(/^in /, '')}
-                  />,
-                ])
-              ) : (
-                <MetaField label="Usage limits" value="N/A" />
-              )}
-              {notes && isOwnedAccount && account.email ? (
-                notes.isEditing(account.email, accountNoteProvider(account)) ? (
-                  <div className="col-span-2">
-                    <NoteEditor controller={notes} />
-                  </div>
-                ) : (
-                  <>
-                    <MetaField label="Password" value={<NoteSecret controller={notes} field="chatgptPassword" note={notes.byAccount.get(accountNoteKey(account))} />} />
-                    <MetaField label="Google" value={<NoteSecret controller={notes} field="googlePassword" note={notes.byAccount.get(accountNoteKey(account))} />} />
-                    <MetaField
-                      label="Note"
-                      value={
-                        <span className="inline-flex items-center gap-1">
-                          <span className="truncate">{notes.byAccount.get(accountNoteKey(account))?.note ?? '·'}</span>
-                          <Button aria-label={`Edit passwords and note for ${account.email}`} className="size-6" disabled={notes.busy} onClick={() => notes.startEdit(account.email as string, accountNoteProvider(account))} size="icon" type="button" variant="ghost">
-                            <Pencil className="size-3.5" />
-                          </Button>
-                        </span>
-                      }
-                    />
-                  </>
-                )
-              ) : null}
-            </dl>
+            <PlanEndDate account={account} canEdit={isOwnedAccount} days={Math.min(days, 21)} now={now} session={session} />
+            <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} showResets={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
+            {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && account.plan_type !== 'free' && account.plan_type !== 'free_workspace' ? (
+              <UsePlanControl device={planSwitchDevice} email={account.email} session={session} />
+            ) : null}
           </div>
         )
       })}
-      {notes
-        ? notes.notes
-            .filter((note) => usageVisibility[note.provider] && !accounts.some((account) => account.access_scope === 'owned' && accountNoteKey(account) === noteKey(note.email, note.provider)))
-            .map((note) => (
-              <div hidden={!showDetails} className="space-y-2 px-4 py-2.5" key={`note:${noteKey(note.email, note.provider)}`}>
-                {notes.isEditing(note.email, note.provider) ? (
-                  <NoteEditor controller={notes} />
-                ) : (
-                  <>
-                    <div className="flex items-start justify-between gap-3">
-                      <p className="truncate font-mono text-xs" title={note.email}>{note.email} · {note.provider === 'claude' ? 'Claude' : 'Codex'}</p>
-                      <span className="inline-flex items-center gap-0.5">
-                        <Button aria-label={`Edit ${note.provider} ${note.email}`} className="size-6" disabled={notes.busy} onClick={() => notes.startEdit(note.email, note.provider)} size="icon" type="button" variant="ghost"><Pencil className="size-3.5" /></Button>
-                        <Button aria-label={`Remove ${note.provider} ${note.email}`} className="size-6" disabled={notes.busy} onClick={() => void notes.remove(note.email, note.provider)} size="icon" type="button" variant="ghost"><Trash2 className="size-3.5" /></Button>
-                      </span>
-                    </div>
-                    <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-                      <MetaField label="Password" value={<NoteSecret controller={notes} field="chatgptPassword" note={note} />} />
-                      <MetaField label="Google" value={<NoteSecret controller={notes} field="googlePassword" note={note} />} />
-                      <MetaField label="Note" value={note.note ?? '·'} />
-                    </dl>
-                  </>
-                )}
-              </div>
-            ))
-        : null}
-      {notes ? (
-        <div hidden={!showDetails} className="px-4 py-2.5">
-          {notes.adding ? (
-            <NoteEditor controller={notes} />
-          ) : (
-            <Button disabled={notes.busy || !(usageVisibility.codex || usageVisibility.claude)} onClick={() => notes.startAdd('', usageVisibility.codex ? 'codex' : 'claude')} size="sm" type="button" variant="outline">
-              <Plus className="size-3.5" /> Add a note for another email
-            </Button>
-          )}
-        </div>
-      ) : null}
     </div>
   )
 }
@@ -2146,13 +1884,6 @@ function formatPlanLine(account: DashboardAccountRow) {
     : plan
 }
 
-function formatPlanObservedAt(account: DashboardAccountRow) {
-  if (!account.plan_started_at) {
-    return 'Not observed yet'
-  }
-
-  return `First seen ${formatTimestamp(account.plan_started_at)}`
-}
 
 function CommandRow({
   copied,
@@ -2277,26 +2008,6 @@ function UnlinkAccountButton({
   )
 }
 
-function MetaField({
-  label,
-  monospace = false,
-  value,
-}: {
-  label: string
-  monospace?: boolean
-  value: ReactNode
-}) {
-  return (
-    <div className="space-y-1">
-      <dt className="font-medium text-foreground">{label}</dt>
-      <dd
-        className={`text-muted-foreground ${monospace ? 'break-all font-mono text-xs' : ''}`}
-      >
-        {value}
-      </dd>
-    </div>
-  )
-}
 
 function getIsGuestSession(session: Session | null) {
   return session?.user.user_metadata?.guest === true

@@ -13,9 +13,13 @@ import { RemainingPercentageEditor } from './remaining-percentage-editor'
 import { formatResetCountdown } from './reset-countdown'
 import { isAccountUsableForUse } from './reset-plan'
 
-export function UsageWindowList({ account, showDetails, savingUsageOverride, onSaveUsageOverride, now, inactive = !isAccountUsableForUse(account, now) }: {
+export function UsageWindowList({ account, showDetails, savingUsageOverride, onSaveUsageOverride, now, inactive = !isAccountUsableForUse(account, now), canEdit = showDetails && account.access_scope === 'owned', showResets = true }: {
   account: DashboardAccountRow
   showDetails: boolean
+  /** The owner may correct a reading by hand; defaults to details only. */
+  canEdit?: boolean
+  /** The reset countdown; the dashboard table shows resets on its calendar squares instead. */
+  showResets?: boolean
   savingUsageOverride: string | null
   onSaveUsageOverride: (account: DashboardAccountRow, window: RateLimitWindowKey, remaining: number) => Promise<boolean>
   now: number
@@ -44,14 +48,14 @@ export function UsageWindowList({ account, showDetails, savingUsageOverride, onS
           }`} />
           <span className="w-12 text-xs text-muted-foreground">{window.label}</span>
           <RemainingPercentageEditor
-            canEdit={showDetails && account.access_scope === 'owned'}
+            canEdit={canEdit}
             isOverridden={window.key === 'primary' ? account.primary_remaining_overridden : account.secondary_remaining_overridden}
             isSaving={savingUsageOverride === `${account.id}:${window.key}`}
             onSave={(value) => onSaveUsageOverride(account, window.key, value)}
             value={window.remainingPercent}
             windowLabel={window.label}
           />
-          {expected ? <span className="text-xs text-muted-foreground/70" title={`${formatTimestamp(expected)}, expected from its 7-day cycle`}>
+          {!showResets ? null : expected ? <span className="text-xs text-muted-foreground/70" title={`${formatTimestamp(expected)}, expected from its 7-day cycle`}>
             est. resets {formatResetCountdown(expected)}
           </span> : window.resetsAt || showDetails ? <span className="text-xs text-muted-foreground" title={formatTimestamp(window.resetsAt)}>
             resets {formatResetCountdown(window.resetsAt)}

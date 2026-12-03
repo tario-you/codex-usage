@@ -91,5 +91,26 @@ test('the effective line draws under the actual one on the same scale, and refil
   }))
   assert.match(html, /data-effective="claude"/)
   assert.match(html, /viewBox="0 0 1000 224"/)
-  assert.match(html, /17% actual · 17% effective/)
+  assert.match(html, /17% left/)
+  assert.doesNotMatch(html, /% usable now/, 'usable now shows only when it differs')
+})
+
+test('a plan corrected to 0% by hand ends the line at the rows\' total, and the forecast starts there at the history pace', () => {
+  const now = T0 + 2 * 3600000
+  const history = [
+    { provider: 'claude', fetchedAt: at(-1), totalRemainingPercent: 120, effectiveRemainingPercent: 120, accountCount: 2, totalCapacityPercent: 200 },
+    { provider: 'claude', fetchedAt: at(0), totalRemainingPercent: 118, effectiveRemainingPercent: 118, accountCount: 2, totalCapacityPercent: 200 },
+  ]
+  const rows = [
+    { account_key: 'claude:a', label: 'A', secondary_remaining_percent: 94, secondary_used_percent: 6, secondary_window_mins: 10080, secondary_resets_at: at(100) },
+    // The reading said 24%; the owner set it to 0% by hand, which the dashboard view returns as remaining.
+    { account_key: 'claude:b', label: 'B', secondary_remaining_percent: 0, secondary_used_percent: 100, secondary_window_mins: 10080, secondary_resets_at: at(120) },
+  ]
+  const [claude] = buildProviderSeries(history, rows, { codex: false, claude: true }, now)
+  assert.equal(claude.points.at(-1).fetchedAt, new Date(now).toISOString())
+  assert.equal(claude.points.at(-1).totalRemainingPercent, 94)
+  assert.equal(claude.projection.fromRemainingPercent, 94)
+  assert.equal(claude.projection.percentPerHour, 2, 'the hand correction is not read as spend')
+  const [unchanged] = buildProviderSeries(history, rows, { codex: false, claude: true })
+  assert.equal(unchanged.points.at(-1).totalRemainingPercent, 118, 'without a clock the history alone is drawn')
 })
