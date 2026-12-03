@@ -1,3 +1,5 @@
+import { expectedWeeklyReset, getCurrentRateLimitWindows, WEEKLY_WINDOW_MINS, type RateLimitWindowSource } from '../../shared/rate-limit-windows'
+
 /**
  * A plan's end date: the moment the owner says the plan stops working
  * (`codex_accounts.plan_ends_at`). Room left on a plan is lost then, so the
@@ -122,3 +124,16 @@ export function isSettledDateInput(value: string, now: number) {
   const iso = planEndFromDateInput(value)
   return iso != null && Date.parse(iso) > now - 30 * DAY_MS && Date.parse(iso) < now + 3 * 365 * DAY_MS
 }
+
+/**
+ * 12-03 (his words: "it should be a red square if it's currently 0 but will be green say like in 2 days"): the first
+ * day, from today, on which the plan has weekly room. 0 while it has room now; the day of its next weekly reset while
+ * its week is spent; Infinity when spent with no reset known. Days before it draw red, from it green.
+ */
+export function firstRoomDay(account: RateLimitWindowSource & { account_key?: string | null }, now: number) {
+  const weekly = getCurrentRateLimitWindows(account, now).find((window) => window.windowDurationMins === WEEKLY_WINDOW_MINS)
+  if (weekly?.remainingPercent == null || weekly.remainingPercent > 0) return 0
+  const reset = Date.parse(weekly.resetsAt ?? expectedWeeklyReset(account, weekly.key, now) ?? '')
+  return Number.isFinite(reset) ? Math.max(0, dayIndex(reset, now)) : Number.POSITIVE_INFINITY
+}
+

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { dayIndex, endDateFromNote, formatPlanEnd, isSettledDateInput, noteWithEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
+import { dayIndex, endDateFromNote, firstRoomDay, formatPlanEnd, isSettledDateInput, noteWithEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
 
 const owner = '11111111-1111-4111-8111-111111111111'
 const otherOwner = '22222222-2222-4222-8222-222222222222'
@@ -74,6 +74,17 @@ test('a picked day saves at once; a year still being typed does not', () => {
   assert.equal(isSettledDateInput('0202-01-03', now), false)
   assert.equal(isSettledDateInput('2026-10-01', now), false)
   assert.equal(isSettledDateInput('', now), false)
+})
+
+test('a spent week draws red until the day it resets, then green', () => {
+  const now = new Date(2026, 11, 3, 9).getTime()
+  const at = (days, hours = 12) => new Date(2026, 11, 3 + days, hours).toISOString()
+  const row = (remaining, resetsAt) => ({ account_key: 'claude:a@x.test', secondary_window_mins: 10080, secondary_remaining_percent: remaining, secondary_used_percent: 100 - remaining, secondary_resets_at: resetsAt })
+  assert.equal(firstRoomDay(row(40, at(5)), now), 0, 'room now: green from today')
+  assert.equal(firstRoomDay(row(0, at(2)), now), 2, 'spent, resets in 2 days: red today and tomorrow')
+  assert.equal(firstRoomDay(row(0, at(0, 10)), now), 0, 'resets later today: today is green')
+  assert.equal(firstRoomDay(row(0, new Date(now - 3600000).toISOString()), now), 0, 'a reset that passed is full again')
+  assert.equal(firstRoomDay({ account_key: 'codex', secondary_window_mins: 10080, secondary_remaining_percent: 0, secondary_used_percent: 100, secondary_resets_at: null }, now), Infinity)
 })
 
 test('a plan has ended once its end arrives, and reads as ended', () => {
