@@ -373,7 +373,7 @@ test('a plan used up and ending before its weekly reset says it has no room left
     primary_remaining_percent: 100, secondary_remaining_percent: 0, secondary_resets_at: isoAfterHours(24 * 6),
     plan_ends_at: isoAfterHours(24), last_snapshot_at: isoAfterHours(0) })
   assert.equal(isAccountUsableForUse(row, NOW), false)
-  assert.match(unusableReason(row, NOW) ?? '', /^used up; ends .+ before its reset on .+: no room left$/)
+  assert.match(unusableReason(row, NOW) ?? '', /^used up; last day .+, before its reset on .+: no room left$/)
 })
 
 test('a row read 19 h ago says its room is unknown', () => {
