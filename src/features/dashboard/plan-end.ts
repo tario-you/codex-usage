@@ -1,4 +1,4 @@
-import { expectedWeeklyReset, getCurrentRateLimitWindows, WEEKLY_WINDOW_MINS, type RateLimitWindowSource } from '../../shared/rate-limit-windows'
+import { expectedWeeklyReset, getCurrentRateLimitWindows, WEEKLY_WINDOW_MINS, type RateLimitWindowSource } from '../../shared/rate-limit-windows.js'
 
 /**
  * A plan's end date: the moment the owner says the plan stops working
