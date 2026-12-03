@@ -7,7 +7,7 @@ import { Input } from '@/components/ui/input'
 import { queryClient } from '@/lib/query-client'
 
 import { getCurrentRateLimitWindows, expectedWeeklyReset, WEEKLY_WINDOW_MINS, type RateLimitWindowSource } from '../../shared/rate-limit-windows'
-import { dayIndex, endDateFromNote, formatPlanEnd, isSettledDateInput, noteWithEnd, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput, startOfDay } from './plan-end'
+import { dayIndex, endDateFromNote, firstRoomDay, formatPlanEnd, isSettledDateInput, noteWithEnd, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput, startOfDay } from './plan-end'
 
 const EXPLANATION =
   'The plan works through this day. Room it still has is lost after it, so it is used before room on plans that last longer.'
@@ -130,12 +130,13 @@ export function PlanEndDate({
 
   const left = planDaysLeft(endsAt, now)
   const refills = refillDays(account, now, endsAt, days)
-  const tone = left == null ? 'bg-muted-foreground/25' : left <= 1 ? 'bg-red-500' : left <= 7 ? 'bg-amber-500' : 'bg-emerald-500'
+  const roomFrom = firstRoomDay(account, now)
   const today = startOfDay(now)
   const dayName = (index: number) => new Date(new Date(today).setDate(new Date(today).getDate() + index))
     .toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
   const label = left == null ? 'no end date' : left === 0 ? formatPlanEnd(endsAt!, now) : left === 1 ? 'last day' : `${left} days`
   const title = [endsAt == null ? 'No end date set' : left === 0 ? formatPlanEnd(endsAt, now) : `Works through ${dayName(left! - 1)}`,
+    roomFrom > 0 ? (Number.isFinite(roomFrom) ? `no room until ${dayName(roomFrom)}` : 'no room left, no reset known') : null,
     refills.size ? `weekly refill ${[...refills].map(dayName).join(', ')}` : null, EXPLANATION, canEdit ? 'click to change' : null].filter(Boolean).join(' · ')
   // A small month calendar: one row per week, Monday first, today's row on top; blank cells before today keep the
   // weekdays in columns. Every row of the table draws the same days, so the calendars line up.
@@ -147,7 +148,8 @@ export function PlanEndDate({
         const index = cell - offset
         if (index < 0 || index >= days) return <span key={cell} className="size-2" />
         const works = left == null || index < left
-        return <span key={cell} className={`size-2 rounded-[2px] ${works ? tone : 'border border-border'} ${refills.has(index) ? 'ring-1 ring-offset-1 ring-offset-background ring-sky-400' : ''} ${index === 0 ? 'outline outline-1 outline-offset-1 outline-foreground/50' : ''} ${left == null ? 'opacity-60' : ''}`} />
+        const tone = index < roomFrom ? 'bg-red-500' : 'bg-emerald-500'
+        return <span key={cell} title={`${dayName(index)}: ${!works ? 'plan ended' : index < roomFrom ? 'no weekly room' : 'has room'}`} className={`size-2 rounded-[2px] ${works ? tone : 'border border-border'} ${refills.has(index) ? 'ring-1 ring-offset-1 ring-offset-background ring-sky-400' : ''} ${index === 0 ? 'outline outline-1 outline-offset-1 outline-foreground/50' : ''} ${left == null ? 'opacity-60' : ''}`} />
       })}
     </span>
   )
