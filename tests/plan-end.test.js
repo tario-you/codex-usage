@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { dayIndex, formatPlanEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
+import { dayIndex, endDateFromNote, formatPlanEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
 
 const owner = '11111111-1111-4111-8111-111111111111'
 const otherOwner = '22222222-2222-4222-8222-222222222222'
@@ -42,6 +42,20 @@ test('days left count today and line up on calendar days', () => {
   assert.equal(planDaysLeft(null, now), null)
   assert.equal(dayIndex(new Date(2026, 11, 8, 23).getTime(), now), 5)
   assert.equal(dayIndex(now, now), 0)
+})
+
+test('a note saying when the plan ends names its last day, in the year still to come', () => {
+  const now = new Date(2026, 11, 3, 9, 15).getTime()
+  assert.equal(endDateFromNote('ends jan3', now), '2027-01-03')
+  assert.equal(endDateFromNote('ends dec31', now), '2026-12-31')
+  assert.equal(endDateFromNote('Ends Dec 19', now), '2026-12-19')
+  assert.equal(endDateFromNote('ends dec3', now), '2026-12-03', 'today stays this year')
+  assert.equal(endDateFromNote('ends nov5', now), '2026-11-05', 'a plan that ended weeks ago keeps its year')
+  assert.equal(endDateFromNote('ends 1/3', now), '2027-01-03')
+  assert.equal(endDateFromNote('ends 2027-02-01', now), '2027-02-01')
+  assert.equal(endDateFromNote('shared with ojas', now), null)
+  assert.equal(endDateFromNote('ends feb30', now), null)
+  assert.equal(endDateFromNote(null, now), null)
 })
 
 test('a plan has ended once its end arrives, and reads as ended', () => {

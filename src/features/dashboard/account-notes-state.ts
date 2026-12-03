@@ -3,6 +3,9 @@ import { useQuery } from '@tanstack/react-query'
 import type { Session } from '@supabase/supabase-js'
 import { INVALID_SESSION_MESSAGE } from '@/lib/auth'
 import { queryClient } from '@/lib/query-client'
+import { isClaudeAccountKey } from '@/shared/codex'
+
+import { endDateFromNote, planEndFromDateInput, planEndToDateInput } from './plan-end'
 import { normalizeNoteEmail, noteKey, type NoteProvider } from './account-note-identity'
 
 /**
@@ -151,6 +154,13 @@ export function useAccountNotes({
       try {
         await callApi('/api/login/notes', { ...editing, email: normalizeNoteEmail(editing.email) })
         await queryClient.invalidateQueries({ queryKey: ['account-notes', userId, 'provider'] })
+        // A note that says when the plan ends ("ends jan3") sets the plan's end date, which the order and chart read.
+        const endDay = endDateFromNote(editing.note, Date.now())
+        const account = endDay ? noteAccount(queryClient.getQueryData(['dashboard-accounts', userId]), editing.email, editing.provider) : null
+        if (endDay && account && planEndToDateInput(account.plan_ends_at) !== endDay) {
+          await callApi('/api/login/plan-end', { accountId: account.id, endsAt: planEndFromDateInput(endDay) })
+          await queryClient.invalidateQueries({ queryKey: ['dashboard-accounts'] })
+        }
         setEditing(null)
         setAdding(false)
       } catch (caught) {
@@ -178,4 +188,12 @@ export function useAccountNotes({
     },
     update: (patch) => setEditing((current) => ({ ...(current ?? emptyDraft()), ...patch })),
   }
+}
+
+/** The owned dashboard row a note is about: same email, same provider. */
+function noteAccount(rows: unknown, email: string, provider: 'codex' | 'claude') {
+  const list = Array.isArray(rows) ? (rows as { id: string; email: string | null; account_key: string; access_scope?: string; plan_ends_at?: string | null }[]) : []
+  const key = normalizeNoteEmail(email)
+  return list.find((row) => row.access_scope === 'owned' && normalizeNoteEmail(row.email ?? '') === key &&
+    isClaudeAccountKey(row.account_key) === (provider === 'claude')) ?? null
 }
