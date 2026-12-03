@@ -417,6 +417,7 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
     }
     byEmail.set(email, { login, profile: { email, planType: await profilePlan(login, fetcher, now) }, usage: { data: usageFromReading(reading.verdict) } })
   }
+  let planEnds = null
   const publish = async (email, source, data, { planType = null, readAt, idle: unspent = false, connection = null } = {}) => {
     const payload = buildClaudeSyncPayload(data, { email, planType, autoSwitch: pool ? pool.has(email) : null, idle: unspent, connection })
     const response = await fetcher(
@@ -427,6 +428,7 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
       results.push({ email, source, ok: false, reason: `dashboard rejected the sync (HTTP ${response.status})` })
       return
     }
+    planEnds ??= claudePlanEnds(typeof response.json === "function" ? await response.json().catch(() => null) : null)
     results.push({
       email,
       source,
@@ -473,5 +475,28 @@ export async function syncClaudeOnce({ config, device, fetcher = fetch, logins =
     elsewhere += 1
     await publish(email, 'app', usageFromReading(reading.verdict), { readAt: Math.min(reading.at, now), idle: idle.has(email) })
   }
+  if (planEnds) await writePlanEnds(storePath, planEnds)
   return { results, synced: results.filter((result) => result.ok).length, total: found.length + elsewhere }
+}
+
+/**
+ * 12-03: the dashboard's plan end dates for Claude plans, by email, from a sync reply's `planEnds` (account_key to ISO
+ * time). claude-auto-switch reads them from `plan-ends.json` beside its store and spends a plan that ends before its
+ * weekly reset first, so its room is used before it is lost. Null when the reply carries none (an older dashboard).
+ */
+export function claudePlanEnds(reply) {
+  const ends = reply?.planEnds
+  if (!ends || typeof ends !== 'object') return null
+  const out = {}
+  for (const [key, at] of Object.entries(ends)) {
+    if (!key.startsWith('claude:') || typeof at !== 'string' || !Number.isFinite(Date.parse(at))) continue
+    out[key.slice('claude:'.length).trim().toLowerCase()] = new Date(at).toISOString()
+  }
+  return out
+}
+
+export async function writePlanEnds(storePath, planEnds) {
+  const dir = path.dirname(storePath)
+  if (!existsSync(dir)) return
+  await writeJsonFilePrivately(path.join(dir, 'plan-ends.json'), planEnds).catch(() => {})
 }
