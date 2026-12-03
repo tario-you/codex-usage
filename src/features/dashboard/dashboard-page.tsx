@@ -211,6 +211,15 @@ export function DashboardPage() {
     ),
     enabled: canLoadDashboardData && accountsQuery.data !== undefined,
   })
+  // The forecast's pace reads a week of spend whatever range is drawn; on the 7-day range this is the same query.
+  const paceHistoryQuery = useQuery({
+    ...dashboardWeeklyUsageHistoryQueryOptions(
+      session?.user.id ?? 'guest',
+      '7d',
+      uncountedPlans.map(({ id, account_key, plan_type }) => ({ id, account_key, plan_type })),
+    ),
+    enabled: canLoadDashboardData && accountsQuery.data !== undefined,
+  })
   const unusableAccounts = visibleAccounts.filter(account => !orderedIds.has(account.id))
   const unusableIds = new Set(unusableAccounts.map(account => account.id))
   const displayedAccounts = [...orderedAccounts, ...unusableAccounts]
@@ -1363,6 +1372,7 @@ export function DashboardPage() {
                               saveUsageVisibility(visible)
                             }}
                             points={weeklyUsageHistory}
+                            pacePoints={paceHistoryQuery.data}
                             range={weeklyUsageRange}
                             visible={usageVisibility}
                           />
@@ -1795,7 +1805,7 @@ function AccountTable({
                 <PlanEndDate account={account} canEdit={isOwnedAccount} days={days} now={now} session={session} />
               </TableCell>
               <TableCell className="py-2">
-                <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} showResets={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
+                <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
               </TableCell>
               <TableCell className="px-4 py-2 text-right whitespace-nowrap">
                 {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && account.plan_type !== 'free' && account.plan_type !== 'free_workspace'
@@ -1855,7 +1865,7 @@ function AccountSummaryList({
               ) : null}
             </div>
             <PlanEndDate account={account} canEdit={isOwnedAccount} days={Math.min(days, 21)} now={now} session={session} />
-            <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} showResets={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
+            <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
             {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && account.plan_type !== 'free' && account.plan_type !== 'free_workspace' ? (
               <UsePlanControl device={planSwitchDevice} email={account.email} session={session} />
             ) : null}

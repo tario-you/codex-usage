@@ -57,12 +57,16 @@ export function buildProviderSeries(
   accounts: DashboardAccountRow[],
   visible: Record<UsageProvider, boolean>,
   nowMs?: number,
+  /** The history the spend pace is read from: a week of it whatever range is drawn. Defaults to `points`. */
+  pacePoints: DashboardWeeklyUsageHistoryPoint[] = points,
 ) {
   return USAGE_PROVIDERS.filter((provider) => visible[provider.key]).map((provider) => {
     const history = points.filter((point) => point.provider === provider.key)
       .sort((a, b) => Date.parse(a.fetchedAt) - Date.parse(b.fetchedAt))
     const plans = accounts.filter((account) =>
       isClaudeAccountKey(account.account_key) === (provider.key === 'claude'))
+    const paceHistory = pacePoints.filter((point) => point.provider === provider.key)
+      .sort((a, b) => Date.parse(a.fetchedAt) - Date.parse(b.fetchedAt))
     const last = history.at(-1)
     const current = nowMs == null || (last && Date.parse(last.fetchedAt) >= nowMs) ? null : rowsTotalPoint(provider.key, plans, nowMs)
     const shown = current ? [...history, current] : history
@@ -70,7 +74,7 @@ export function buildProviderSeries(
       ...provider,
       points: shown,
       capacityPercent: Math.max(plans.reduce((sum, plan) => sum + weeklyPlanCapacity(plan), 0), shown.at(-1)?.totalCapacityPercent ?? 0),
-      projection: forecastWeeklyUsage(history, plans, current ? { at: current.fetchedAt, remainingPercent: current.totalRemainingPercent } : undefined),
+      projection: forecastWeeklyUsage(paceHistory.length >= 2 ? paceHistory : history, plans, current ? { at: current.fetchedAt, remainingPercent: current.totalRemainingPercent } : undefined),
     }
   })
 }

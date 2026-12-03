@@ -11,11 +11,13 @@ import { readingAtX } from './usage-history-hover'
 const LINE_WIDTH = 1.2
 const EFFECTIVE_OPACITY = 0.45
 
-export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now, onRangeChange, onVisibilityChange, points, range, visible }: {
+export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now, onRangeChange, pacePoints, onVisibilityChange, points, range, visible }: {
   /** The plans the rows count. */
   accounts: DashboardAccountRow[]
   /** When given, the line ends at the rows' own total now, manual corrections included. */
   now?: number
+  /** A week of history the forecast reads its spend pace from. */
+  pacePoints?: DashboardWeeklyUsageHistoryPoint[]
   errorMessage: string | null
   isLoading: boolean
   onRangeChange: (range: DashboardWeeklyUsageRange) => void
@@ -24,7 +26,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now
   range: DashboardWeeklyUsageRange
   visible: UsageVisibility
 }) {
-  const series = buildProviderSeries(points, accounts, visible, now)
+  const series = buildProviderSeries(points, accounts, visible, now, pacePoints)
   return (
     <section className="border-b border-border px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -86,7 +88,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now
           </p>
           {series.some((item) => item.projection) ? (
             <p className="mt-1 text-xs text-muted-foreground">
-              Dashed: 7-day estimate from latest sync, spending the room that expires first. Rises: weekly refills; drops: plans ending.
+              Dashed: 7-day estimate from now at the spend rate of the last 7 days, spending the room that expires first. Rises: weekly refills; drops: plans ending.
               Only reported resets included; session limits and sign-in availability may limit use.
             </p>
           ) : null}

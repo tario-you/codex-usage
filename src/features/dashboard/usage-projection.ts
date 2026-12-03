@@ -3,7 +3,9 @@
 // decreases only, so a plan reset (a rise) never reads as negative spend. The
 // projection runs from the newest point at that pace until the total reaches
 // zero. Pure: no clock is read here, so tests pin the arithmetic.
-export const PROJECTION_PACE_WINDOW_MS = 24 * 60 * 60 * 1000
+// 12-03, his words: "assume that we r consuming at our current rate bro. shit is not flat". A one-day window read
+// 0%/h whenever the plans in use went a day unread, so the forecast drew flat; a week of spend is the rate.
+export const PROJECTION_PACE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000
 export const PROJECTION_MIN_POINTS = 2
 const HOUR_MS = 60 * 60 * 1000
 
