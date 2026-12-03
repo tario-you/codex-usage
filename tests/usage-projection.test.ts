@@ -55,18 +55,27 @@ test('no spend in the window means no run-out, and one point is no pace at all',
   assert.equal(projectRunOut([]), null)
 })
 
-test('the pace window is the last day before the newest point; older points do not pull the pace', () => {
+test('the pace window is the last week before the newest point; older points do not pull the pace', () => {
   const projection = projectRunOut([
-    { fetchedAt: at(-60), totalRemainingPercent: 1600 },
-    { fetchedAt: at(-30), totalRemainingPercent: 600 },
+    { fetchedAt: at(-300), totalRemainingPercent: 1600 },
+    { fetchedAt: at(-168), totalRemainingPercent: 600 },
     { fetchedAt: at(-1), totalRemainingPercent: 100 },
     { fetchedAt: at(0), totalRemainingPercent: 90 },
   ])
   assert.ok(projection)
-  assert.equal(PROJECTION_PACE_WINDOW_MS, 24 * HOUR)
-  assert.equal(projection.spentPercent, 10, 'only the drop inside the last day')
-  assert.equal(projection.percentPerHour, 10)
-  assert.equal(projection.runsOutAt, at(9))
+  assert.equal(PROJECTION_PACE_WINDOW_MS, 7 * 24 * HOUR)
+  assert.equal(projection.spentPercent, 510, 'only the drops inside the last week')
+  assert.equal(projection.percentPerHour, Math.round(510 / 168 * 100) / 100)
+})
+
+test('a day with no reading does not flatten the pace: the week before it still spends', () => {
+  const projection = projectRunOut([
+    { fetchedAt: at(-72), totalRemainingPercent: 400 },
+    { fetchedAt: at(-24), totalRemainingPercent: 160 },
+    { fetchedAt: at(0), totalRemainingPercent: 160 },
+  ])
+  assert.ok(projection)
+  assert.equal(projection.percentPerHour, 3.33, 'the last day alone would read 0%/h and draw flat')
 })
 
 test('with fewer than two points in the window the pace falls back to the two newest points', () => {
