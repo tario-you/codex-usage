@@ -102,3 +102,23 @@ export function endDateFromNote(text: string | null | undefined, now: number): s
   const input = `${year}-${pad(month)}-${pad(day)}`
   return planEndFromDateInput(input) ? input : null
 }
+
+/**
+ * 12-03 (his words: "make it so that it auto updates based on the chosen end date"): a note's "ends ..." rewritten to a
+ * newly chosen last day, in his own short form ("ends jan3"), so the note never puts back an old date when saved again.
+ * The note unchanged when it names no end. Pure.
+ */
+export function noteWithEnd(text: string | null | undefined, dayInput: string): string | null {
+  const value = text ?? ''
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dayInput)
+  if (!match) return text ?? null
+  const phrase = /\bends?\s*(?:on\s*)?(?:\d{4}-\d{1,2}-\d{1,2}|[a-z]{3}[a-z]*\.?\s*\d{1,2}|\d{1,2}\/\d{1,2})\b/i
+  if (!phrase.test(value)) return text ?? null
+  return value.replace(phrase, `ends ${MONTHS[Number(match[2]) - 1]}${Number(match[3])}`)
+}
+
+/** A date input value plausible enough to save at once: a whole date, this year or later, not more than a month past. */
+export function isSettledDateInput(value: string, now: number) {
+  const iso = planEndFromDateInput(value)
+  return iso != null && Date.parse(iso) > now - 30 * DAY_MS && Date.parse(iso) < now + 3 * 365 * DAY_MS
+}
