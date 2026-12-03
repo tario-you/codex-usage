@@ -136,8 +136,8 @@ export function unusableReason(account: ResetPlanAccount, now: number): string |
   if (plan.cancelled) return 'cancelled: not counted'
   if (endsAt != null && plan.exhausted) {
     return plan.returnsAt != null
-      ? `used up; ends ${day(endsAt)} before its reset on ${day(plan.returnsAt)}: no room left`
-      : `used up; ends ${day(endsAt)}: no room left`
+      ? `used up; last day ${day(endsAt - 1)}, before its reset on ${day(plan.returnsAt)}: no room left`
+      : `used up; last day ${day(endsAt - 1)}: no room left`
   }
   if (plan.checkedAt != null) return `last read ${Math.round((now - plan.checkedAt) / 3_600_000)}h ago: room unknown, not counted`
   return 'not counted'
