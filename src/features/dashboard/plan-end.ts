@@ -78,3 +78,27 @@ export function calendarDays(accounts: PlanEndSource[], now: number) {
   const longest = Math.max(0, ...accounts.map((account) => planDaysLeft(planEndsAt(account), now) ?? 0))
   return Math.min(35, Math.max(14, longest))
 }
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+
+/**
+ * 12-03 (his words: "i just updated this and it didnt reflect on the website"): a note like "ends jan3", "ends Jan 3",
+ * "ends 1/3" or "ends 2027-01-03" names the plan's last working day, so saving it sets the end date. A day without a
+ * year is the next one to come, allowing a month back for a plan that just ended. A date input value, or null.
+ */
+export function endDateFromNote(text: string | null | undefined, now: number): string | null {
+  const value = String(text ?? '').toLowerCase()
+  const pad = (part: number) => String(part).padStart(2, '0')
+  const iso = /\bends?\s*(?:on\s*)?(\d{4})-(\d{1,2})-(\d{1,2})\b/.exec(value)
+  if (iso) return planEndFromDateInput(`${iso[1]}-${pad(Number(iso[2]))}-${pad(Number(iso[3]))}`) ? `${iso[1]}-${pad(Number(iso[2]))}-${pad(Number(iso[3]))}` : null
+  const named = /\bends?\s*(?:on\s*)?([a-z]{3})[a-z]*\.?\s*(\d{1,2})\b/.exec(value)
+  const numeric = /\bends?\s*(?:on\s*)?(\d{1,2})\/(\d{1,2})\b/.exec(value)
+  const month = named ? MONTHS.indexOf(named[1]) + 1 : numeric ? Number(numeric[1]) : 0
+  const day = Number(named?.[2] ?? numeric?.[2] ?? 0)
+  if (month < 1 || month > 12 || day < 1) return null
+  const today = new Date(now)
+  let year = today.getFullYear()
+  if (new Date(year, month - 1, day).getTime() < now - 30 * DAY_MS) year += 1
+  const input = `${year}-${pad(month)}-${pad(day)}`
+  return planEndFromDateInput(input) ? input : null
+}
