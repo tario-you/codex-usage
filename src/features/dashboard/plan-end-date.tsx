@@ -117,13 +117,17 @@ export function PlanEndDate({
   const label = left == null ? 'no end date' : left === 0 ? formatPlanEnd(endsAt!, now) : left === 1 ? 'last day' : `${left} days`
   const title = [endsAt == null ? 'No end date set' : left === 0 ? formatPlanEnd(endsAt, now) : `Works through ${dayName(left! - 1)}`,
     refills.size ? `weekly refill ${[...refills].map(dayName).join(', ')}` : null, EXPLANATION, canEdit ? 'click to change' : null].filter(Boolean).join(' · ')
+  // A small month calendar: one row per week, Monday first, today's row on top; blank cells before today keep the
+  // weekdays in columns. Every row of the table draws the same days, so the calendars line up.
+  const offset = (new Date(today).getDay() + 6) % 7
+  const cells = Math.ceil((offset + days) / 7) * 7
   const squares = (
-    <span aria-hidden="true" className="flex gap-[2px]">
-      {Array.from({ length: days }, (_, index) => {
+    <span aria-hidden="true" className="grid grid-cols-7 gap-[3px]">
+      {Array.from({ length: cells }, (_, cell) => {
+        const index = cell - offset
+        if (index < 0 || index >= days) return <span key={cell} className="size-2" />
         const works = left == null || index < left
-        // A wider gap before each Monday reads the strip as calendar weeks.
-        const monday = index > 0 && new Date(new Date(today).setDate(new Date(today).getDate() + index)).getDay() === 1
-        return <span key={index} className={`size-2 rounded-[2px] ${monday ? 'ml-1' : ''} ${works ? tone : 'border border-border'} ${refills.has(index) ? 'ring-1 ring-offset-1 ring-offset-background ring-sky-400' : ''} ${left == null ? 'opacity-60' : ''}`} />
+        return <span key={cell} className={`size-2 rounded-[2px] ${works ? tone : 'border border-border'} ${refills.has(index) ? 'ring-1 ring-offset-1 ring-offset-background ring-sky-400' : ''} ${index === 0 ? 'outline outline-1 outline-offset-1 outline-foreground/50' : ''} ${left == null ? 'opacity-60' : ''}`} />
       })}
     </span>
   )
