@@ -20,9 +20,14 @@ export const FORECAST_HORIZON_MS = 7 * 24 * HOUR
 export function forecastWeeklyUsage(
   points: readonly UsageProjectionInputPoint[],
   accounts: readonly (NextWeeklyResetSource & PlanEndSource)[],
+  /** Where the forecast starts when it is newer than the history the pace is read from. */
+  from?: { at: string; remainingPercent: number },
 ): UsageProjection | null {
-  const pace = projectRunOut(points)
-  if (!pace) return null
+  const read = projectRunOut(points)
+  if (!read) return null
+  const pace = from && Date.parse(from.at) > Date.parse(read.fromAt)
+    ? { ...read, fromAt: from.at, fromRemainingPercent: from.remainingPercent }
+    : read
   const start = Date.parse(pace.fromAt)
   const end = start + FORECAST_HORIZON_MS
   const expiry = (item: { reset: number; ends: number }) => Math.min(item.reset, item.ends)

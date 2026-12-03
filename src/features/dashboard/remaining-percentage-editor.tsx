@@ -60,7 +60,7 @@ export function RemainingPercentageEditor({
         {canEdit && value != null ? (
           <Button
             aria-label={`Edit ${windowLabel} remaining percentage`}
-            className="size-6 text-muted-foreground"
+            className="size-6 text-muted-foreground pointer-fine:opacity-0 pointer-fine:group-hover/row:opacity-100 focus-visible:opacity-100"
             onClick={() => {
               setDraft(String(value))
               setIsEditing(true)

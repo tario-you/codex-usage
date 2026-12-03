@@ -1,29 +1,48 @@
 import { useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { Check, Pencil, X } from 'lucide-react'
+import { Check, X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { queryClient } from '@/lib/query-client'
 
-import { formatPlanEnd, planEndFromDateInput, planEndsAt, planEndToDateInput } from './plan-end'
+import { getCurrentRateLimitWindows, expectedWeeklyReset, WEEKLY_WINDOW_MINS, type RateLimitWindowSource } from '../../shared/rate-limit-windows'
+import { dayIndex, formatPlanEnd, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput, startOfDay } from './plan-end'
 
 const EXPLANATION =
-  'The plan stops working on this day. Room it still has is lost then, so it is used before room on plans that last longer.'
+  'The plan works through this day. Room it still has is lost after it, so it is used before room on plans that last longer.'
+const WEEK_MS = WEEKLY_WINDOW_MINS * 60_000
+
+/** Day indexes, from today, on which the weekly room refills before the plan ends. */
+function refillDays(account: RateLimitWindowSource & { account_key?: string | null }, now: number, endsAt: number | null, days: number) {
+  const weekly = getCurrentRateLimitWindows(account, now).find((window) => window.windowDurationMins === WEEKLY_WINDOW_MINS)
+  if (!weekly) return new Set<number>()
+  const first = Date.parse(weekly.resetsAt ?? expectedWeeklyReset(account, weekly.key, now) ?? '')
+  const out = new Set<number>()
+  for (let at = first; Number.isFinite(at) && (endsAt == null || at < endsAt); at += WEEK_MS) {
+    const index = dayIndex(at, now)
+    if (index >= days) break
+    if (index >= 0) out.add(index)
+  }
+  return out
+}
 
 /**
- * A plan's end date beside its name: shown to everyone who sees the row, set
- * by the owner. The plan order reads it (reset-plan.ts), so it is data, not a
+ * A plan's days left as calendar squares, one per day from today: filled while the plan works, a ring where its
+ * weekly room refills, empty after it ends. Shown to everyone who sees the row, set by the owner. The plan order reads it (reset-plan.ts), so it is data, not a
  * note.
  */
 export function PlanEndDate({
   account,
   canEdit,
+  days,
   now,
   session,
 }: {
-  account: { id: string; plan_ends_at?: string | null }
+  account: RateLimitWindowSource & { id: string; account_key?: string | null; plan_ends_at?: string | null }
   canEdit: boolean
+  /** Squares to draw, shared by every row so the days line up as a calendar. */
+  days: number
   now: number
   session: Session
 }) {
@@ -89,39 +108,37 @@ export function PlanEndDate({
     )
   }
 
-  if (endsAt == null && !canEdit) return null
-
-  return (
-    <span className="inline-flex items-center gap-0.5">
-      {endsAt != null ? (
-        <span className={`text-[10px] leading-4 ${endsAt <= now ? 'text-destructive' : 'text-muted-foreground'}`} title={EXPLANATION}>
-          {formatPlanEnd(endsAt, now)}
-        </span>
-      ) : null}
-      {canEdit ? (
-        endsAt != null ? (
-          <Button
-            aria-label="Change when this plan ends"
-            className="size-5 text-muted-foreground"
-            onClick={() => setDraft(planEndToDateInput(account.plan_ends_at))}
-            size="icon-xs"
-            title="Change when this plan ends"
-            type="button"
-            variant="ghost"
-          >
-            <Pencil className="size-3" />
-          </Button>
-        ) : (
-          <button
-            className="text-[10px] leading-4 text-muted-foreground hover:text-foreground"
-            onClick={() => setDraft('')}
-            title={EXPLANATION}
-            type="button"
-          >
-            set end date
-          </button>
-        )
-      ) : null}
+  const left = planDaysLeft(endsAt, now)
+  const refills = refillDays(account, now, endsAt, days)
+  const tone = left == null ? 'bg-muted-foreground/25' : left <= 1 ? 'bg-red-500' : left <= 7 ? 'bg-amber-500' : 'bg-emerald-500'
+  const today = startOfDay(now)
+  const dayName = (index: number) => new Date(new Date(today).setDate(new Date(today).getDate() + index))
+    .toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })
+  const label = left == null ? 'no end date' : left === 0 ? formatPlanEnd(endsAt!, now) : left === 1 ? 'last day' : `${left} days`
+  const title = [endsAt == null ? 'No end date set' : left === 0 ? formatPlanEnd(endsAt, now) : `Works through ${dayName(left! - 1)}`,
+    refills.size ? `weekly refill ${[...refills].map(dayName).join(', ')}` : null, EXPLANATION, canEdit ? 'click to change' : null].filter(Boolean).join(' · ')
+  const squares = (
+    <span aria-hidden="true" className="flex gap-[2px]">
+      {Array.from({ length: days }, (_, index) => {
+        const works = left == null || index < left
+        // A wider gap before each Monday reads the strip as calendar weeks.
+        const monday = index > 0 && new Date(new Date(today).setDate(new Date(today).getDate() + index)).getDay() === 1
+        return <span key={index} className={`size-2 rounded-[2px] ${monday ? 'ml-1' : ''} ${works ? tone : 'border border-border'} ${refills.has(index) ? 'ring-1 ring-offset-1 ring-offset-background ring-sky-400' : ''} ${left == null ? 'opacity-60' : ''}`} />
+      })}
     </span>
+  )
+  const body = (
+    <span className="inline-flex items-center gap-2" title={title}>
+      {squares}
+      <span className={`w-16 text-xs tabular-nums ${left == null ? 'text-muted-foreground' : left <= 1 ? 'font-medium text-red-500' : left <= 7 ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`}>
+        {label}
+      </span>
+    </span>
+  )
+  if (!canEdit) return body
+  return (
+    <button aria-label={`${label}. Change when this plan ends`} className="rounded-sm text-left hover:opacity-80" onClick={() => setDraft(planEndToDateInput(account.plan_ends_at))} type="button">
+      {body}
+    </button>
   )
 }

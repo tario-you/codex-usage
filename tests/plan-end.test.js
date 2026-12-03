@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { formatPlanEnd, hasPlanEnded, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
+import { dayIndex, formatPlanEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
 
 const owner = '11111111-1111-4111-8111-111111111111'
 const otherOwner = '22222222-2222-4222-8222-222222222222'
@@ -20,15 +20,28 @@ const request = (body, authenticated = true) => new Request('https://dashboard.i
   body: JSON.stringify(body),
 })
 
-test('a calendar day becomes the start of that day and reads back as the same day', () => {
+test('a calendar day is the last working day: the plan stops when the next day starts, and reads back as that day', () => {
   const iso = planEndFromDateInput('2026-10-18')
   assert.ok(iso)
   const at = new Date(iso)
-  assert.deepEqual([at.getFullYear(), at.getMonth(), at.getDate(), at.getHours(), at.getMinutes()], [2026, 9, 18, 0, 0])
+  assert.deepEqual([at.getFullYear(), at.getMonth(), at.getDate(), at.getHours(), at.getMinutes()], [2026, 9, 19, 0, 0])
+  assert.match(formatPlanEnd(Date.parse(iso), Date.parse(iso) - 1), /18/)
   assert.equal(planEndToDateInput(iso), '2026-10-18')
   assert.equal(planEndFromDateInput('2026-02-30'), null, 'no rollover into March')
   assert.equal(planEndFromDateInput('oct 18'), null, 'only a date input value, never free text')
   assert.equal(planEndToDateInput(null), '')
+})
+
+test('days left count today and line up on calendar days', () => {
+  const now = new Date(2026, 11, 3, 9, 30).getTime()
+  const endOf = (day) => Date.parse(planEndFromDateInput(day))
+  assert.equal(planDaysLeft(endOf('2026-12-03'), now), 1, 'its last day is today')
+  assert.equal(planDaysLeft(endOf('2026-12-09'), now), 7)
+  assert.equal(planDaysLeft(endOf('2026-12-31'), now), 29)
+  assert.equal(planDaysLeft(endOf('2026-12-02'), now), 0, 'ended yesterday')
+  assert.equal(planDaysLeft(null, now), null)
+  assert.equal(dayIndex(new Date(2026, 11, 8, 23).getTime(), now), 5)
+  assert.equal(dayIndex(now, now), 0)
 })
 
 test('a plan has ended once its end arrives, and reads as ended', () => {

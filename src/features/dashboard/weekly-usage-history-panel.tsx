@@ -11,8 +11,11 @@ import { readingAtX } from './usage-history-hover'
 const LINE_WIDTH = 1.2
 const EFFECTIVE_OPACITY = 0.45
 
-export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, onRangeChange, onVisibilityChange, points, range, visible }: {
+export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now, onRangeChange, onVisibilityChange, points, range, visible }: {
+  /** The plans the rows count. */
   accounts: DashboardAccountRow[]
+  /** When given, the line ends at the rows' own total now, manual corrections included. */
+  now?: number
   errorMessage: string | null
   isLoading: boolean
   onRangeChange: (range: DashboardWeeklyUsageRange) => void
@@ -21,8 +24,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, onR
   range: DashboardWeeklyUsageRange
   visible: UsageVisibility
 }) {
-  const [showHistory, setShowHistory] = useState(true)
-  const series = buildProviderSeries(points, accounts, visible)
+  const series = buildProviderSeries(points, accounts, visible, now)
   return (
     <section className="border-b border-border px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -39,14 +41,14 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, onR
               </label>
             ))}
           </div>
-          <div aria-label="Line key" className="flex gap-3 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-px w-4 bg-foreground" />actual</span>
-            <span className="flex items-center gap-1.5"><span aria-hidden="true" className="inline-block h-px w-4 bg-foreground" style={{ opacity: EFFECTIVE_OPACITY }} />effective</span>
-          </div>
         </div>
-        <button aria-expanded={showHistory} aria-controls="usage-history" className="text-xs text-muted-foreground hover:text-foreground" onClick={() => setShowHistory((value) => !value)} type="button">
-          {showHistory ? 'Hide history' : 'Usage history'}
-        </button>
+        <div aria-label="History range" className="inline-flex rounded-lg border border-border bg-background p-0.5" role="group">
+          {dashboardWeeklyUsageRanges.map((option) => (
+            <button key={option.value} aria-pressed={option.value === range} type="button"
+              className={`h-6 rounded-md px-2 text-xs font-medium ${option.value === range ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+              onClick={() => onRangeChange(option.value)}>{option.label}</button>
+          ))}
+        </div>
       </div>
       {series.map((item) => {
         const latest = item.points.at(-1)
@@ -54,22 +56,13 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, onR
         return (
           <p key={item.key} className="mt-1 text-sm text-muted-foreground">
             {item.label} · {latest && item.capacityPercent > 0
-              ? `${share(latest.totalRemainingPercent)} actual${latest.effectiveRemainingPercent == null ? '' : ` · ${share(latest.effectiveRemainingPercent)} effective`}`
+              ? `${share(latest.totalRemainingPercent)} left${latest.effectiveRemainingPercent == null || share(latest.effectiveRemainingPercent) === share(latest.totalRemainingPercent) ? '' : ` · ${share(latest.effectiveRemainingPercent)} usable now`}`
               : isLoading ? 'Loading…' : 'No usage yet'}
           </p>
         )
       })}
       {errorMessage ? <p role="alert" className="mt-2 text-sm text-destructive">{errorMessage}</p> : null}
-      <div hidden={!showHistory} id="usage-history" className="mt-3">
-        <div className="flex justify-end">
-          <div aria-label="History range" className="inline-flex rounded-lg border border-border bg-background p-0.5" role="group">
-          {dashboardWeeklyUsageRanges.map((option) => (
-            <button key={option.value} aria-pressed={option.value === range} type="button"
-              className={`h-6 rounded-md px-2 text-xs font-medium ${option.value === range ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-              onClick={() => onRangeChange(option.value)}>{option.label}</button>
-          ))}
-          </div>
-        </div>
+      <div id="usage-history" className="mt-2">
         <details className="mt-2 text-xs text-muted-foreground">
           <summary className="cursor-pointer">Calculation details</summary>
           {series.map((item) => {
@@ -88,7 +81,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, onR
             whichever is sooner; ties go to the plan that ends sooner, then to the one with more room. Ended plans never rank.
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Actual: weekly room on every counted plan. Effective (faint): weekly room usable now; a plan whose 5-hour window is spent counts none until that window resets.
+            Solid: weekly room on every counted plan, a manual correction included from the moment it is set. Faint: weekly room usable now; a plan whose 5-hour window is spent counts none until that window resets.
             Both are weekly room on one scale, so effective never tops actual. Rises are refills and draw as vertical jumps.
           </p>
           {series.some((item) => item.projection) ? (
