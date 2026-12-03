@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { exportJWK, generateKeyPair, SignJWT } from 'jose'
-import { dayIndex, endDateFromNote, formatPlanEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
+import { dayIndex, endDateFromNote, formatPlanEnd, isSettledDateInput, noteWithEnd, hasPlanEnded, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput } from '../src/features/dashboard/plan-end'
 
 const owner = '11111111-1111-4111-8111-111111111111'
 const otherOwner = '22222222-2222-4222-8222-222222222222'
@@ -56,6 +56,24 @@ test('a note saying when the plan ends names its last day, in the year still to 
   assert.equal(endDateFromNote('shared with ojas', now), null)
   assert.equal(endDateFromNote('ends feb30', now), null)
   assert.equal(endDateFromNote(null, now), null)
+})
+
+test('a chosen end day rewrites the note\'s own "ends ..." and nothing else', () => {
+  assert.equal(noteWithEnd('ends dec3', '2027-01-03'), 'ends jan3')
+  assert.equal(noteWithEnd('shared w ojas, ends Dec 19 lol', '2026-12-24'), 'shared w ojas, ends dec24 lol')
+  assert.equal(noteWithEnd('ends 1/3', '2026-12-09'), 'ends dec9')
+  assert.equal(noteWithEnd('pw in 1password', '2026-12-09'), 'pw in 1password', 'a note with no end is left alone')
+  assert.equal(noteWithEnd(null, '2026-12-09'), null)
+  const now = new Date(2026, 11, 3, 9).getTime()
+  assert.equal(endDateFromNote(noteWithEnd('ends dec3', '2027-01-03'), now), '2027-01-03', 'the rewritten note reads back as the chosen day')
+})
+
+test('a picked day saves at once; a year still being typed does not', () => {
+  const now = new Date(2026, 11, 3, 9).getTime()
+  assert.equal(isSettledDateInput('2027-01-03', now), true)
+  assert.equal(isSettledDateInput('0202-01-03', now), false)
+  assert.equal(isSettledDateInput('2026-10-01', now), false)
+  assert.equal(isSettledDateInput('', now), false)
 })
 
 test('a plan has ended once its end arrives, and reads as ended', () => {

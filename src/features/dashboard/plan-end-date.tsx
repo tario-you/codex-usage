@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import type { Session } from '@supabase/supabase-js'
-import { Check, X } from 'lucide-react'
+import { X } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { queryClient } from '@/lib/query-client'
 
 import { getCurrentRateLimitWindows, expectedWeeklyReset, WEEKLY_WINDOW_MINS, type RateLimitWindowSource } from '../../shared/rate-limit-windows'
-import { dayIndex, formatPlanEnd, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput, startOfDay } from './plan-end'
+import { dayIndex, endDateFromNote, formatPlanEnd, isSettledDateInput, noteWithEnd, planDaysLeft, planEndFromDateInput, planEndsAt, planEndToDateInput, startOfDay } from './plan-end'
 
 const EXPLANATION =
   'The plan works through this day. Room it still has is lost after it, so it is used before room on plans that last longer.'
@@ -39,7 +39,7 @@ export function PlanEndDate({
   now,
   session,
 }: {
-  account: RateLimitWindowSource & { id: string; account_key?: string | null; plan_ends_at?: string | null }
+  account: RateLimitWindowSource & { id: string; account_key?: string | null; email?: string | null; plan_ends_at?: string | null }
   canEdit: boolean
   /** Squares to draw, shared by every row so the days line up as a calendar. */
   days: number
@@ -62,6 +62,7 @@ export function PlanEndDate({
       })
       const payload = (await response.json().catch(() => null)) as { error?: string } | null
       if (!response.ok) throw new Error(payload?.error ?? 'Unable to save the end date.')
+      if (endsAtIso) await keepNoteInStep(planEndToDateInput(endsAtIso))
       await queryClient.invalidateQueries({ queryKey: ['dashboard-accounts'] })
       setDraft(null)
     } catch (caught) {
@@ -69,6 +70,22 @@ export function PlanEndDate({
     } finally {
       setBusy(false)
     }
+  }
+
+  /** A note saying "ends dec3" follows the chosen day, so saving that note later never brings back the old date. */
+  async function keepNoteInStep(dayInput: string) {
+    const email = String(account.email ?? '').trim().toLowerCase()
+    const provider = account.account_key?.startsWith('claude:') ? 'claude' : 'codex'
+    const notes = queryClient.getQueryData<{ email: string; provider: string; chatgptPassword: string | null; googlePassword: string | null; note: string | null }[]>(['account-notes', session.user.id, 'provider'])
+    const note = notes?.find((item) => item.email === email && item.provider === provider)
+    const endDay = note ? endDateFromNote(note.note, now) : null
+    if (!note || !endDay || endDay === dayInput) return
+    await fetch('/api/login/notes', {
+      body: JSON.stringify({ email, provider, chatgptPassword: note.chatgptPassword, googlePassword: note.googlePassword, note: noteWithEnd(note.note, dayInput) }),
+      headers: { Authorization: `Bearer ${session.access_token}`, 'Content-Type': 'application/json' },
+      method: 'POST',
+    }).catch(() => null)
+    await queryClient.invalidateQueries({ queryKey: ['account-notes', session.user.id, 'provider'] })
   }
 
   if (draft != null) {
@@ -85,16 +102,19 @@ export function PlanEndDate({
           aria-label="Plan end date"
           className="h-6 w-36 px-1.5 text-xs"
           disabled={busy}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            const value = event.target.value
+            setDraft(value)
+            // Picking a day saves it at once; a year still being typed waits until it reads as a real date.
+            const iso = planEndFromDateInput(value)
+            if (iso && isSettledDateInput(value, now) && iso !== account.plan_ends_at) void save(iso)
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') setDraft(null)
           }}
           type="date"
           value={draft}
         />
-        <Button aria-label="Save end date" disabled={!parsed || busy} size="icon-xs" title="Save end date" type="submit" variant="ghost">
-          <Check className="size-3" />
-        </Button>
         {endsAt != null ? (
           <Button disabled={busy} onClick={() => void save(null)} size="xs" title="Remove the end date" type="button" variant="ghost">
             Clear
