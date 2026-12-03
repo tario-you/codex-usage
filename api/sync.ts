@@ -86,8 +86,18 @@ export async function POST(request: Request) {
       readAt: body.readAt,
     })
 
+    // 12-03 (his words: "make sure things r best redistributed towards when they end"): the owner's plan end dates go
+    // back to his Mac, where the Claude switcher spends a plan that ends before its weekly reset first.
+    const { data: ending } = await serviceRoleSupabase
+      .from('codex_accounts')
+      .select('account_key, plan_ends_at')
+      .eq('owner_user_id', device.owner_user_id)
+      .not('plan_ends_at', 'is', null)
+    const planEnds = Object.fromEntries((ending ?? []).map((row) => [row.account_key, row.plan_ends_at]))
+
     return jsonResponse({
       ok: true,
+      planEnds,
       syncedAt: nowIso,
       ...(unlinked ? { unlinked: true } : {}),
       ...(older ? { older: true } : {}),

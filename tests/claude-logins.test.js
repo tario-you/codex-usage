@@ -379,3 +379,17 @@ test('a dead saved login the app has read since shows the app\'s reading', async
   assert.equal(summary.results[0].ok, true)
   await rm(dir, { recursive: true, force: true })
 })
+
+test('the dashboard\'s plan end dates for Claude plans are saved beside the switcher store, by email', async () => {
+  const { claudePlanEnds, writePlanEnds } = await import('../bin/lib/claude-logins.js')
+  const { mkdtemp, readFile } = await import('node:fs/promises')
+  const os = await import('node:os')
+  const pathMod = await import('node:path')
+  const ends = claudePlanEnds({ planEnds: { 'claude:A@x.test': '2026-12-04T08:00:00+00:00', 'codex-key': '2026-12-10T08:00:00Z', 'claude:bad@x.test': 'soon' } })
+  assert.deepEqual(ends, { 'a@x.test': '2026-12-04T08:00:00.000Z' })
+  assert.equal(claudePlanEnds({ ok: true }), null, 'an older dashboard sends none')
+  const dir = await mkdtemp(pathMod.join(os.tmpdir(), 'plan-ends-'))
+  await writePlanEnds(pathMod.join(dir, 'accounts.json'), ends)
+  assert.deepEqual(JSON.parse(await readFile(pathMod.join(dir, 'plan-ends.json'), 'utf8')), ends)
+  await writePlanEnds('/nonexistent/accounts.json', ends)
+})
