@@ -228,6 +228,15 @@ function idleCheckedAt(account: ResetPlanAccount): number | null {
   return Number.isFinite(checkedAt) ? checkedAt : null
 }
 
+/**
+ * When a row was last vouched for, as its count reads it: an idle Claude plan's agent check, else its reading. The row's
+ * stale flag and its sign-in button read this, so a plan the Claude app holds never asks him to sign in again.
+ */
+export function rowCheckedAt(account: ResetPlanAccount): string | null {
+  const vouched = idleCheckedAt(account)
+  return vouched != null ? new Date(vouched).toISOString() : account.last_snapshot_at ?? null
+}
+
 function buildRecommendation(
   account: NormalizedResetAccount,
 ): ResetPlanRecommendation | null {

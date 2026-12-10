@@ -72,7 +72,7 @@ import {
 } from '@/shared/site'
 
 import { ResetPlanPanel } from './reset-plan-panel'
-import { orderAccountsForUse, unusableReason } from './reset-plan'
+import { orderAccountsForUse, rowCheckedAt, unusableReason } from './reset-plan'
 import { NoteEditor } from './account-notes'
 import { AccountBrowserLink } from './account-browser-link'
 import { AutoSwitchCheck } from './auto-switch-check'
@@ -1718,7 +1718,8 @@ function AccountFlags({ account, isUnusable, repairDevices, primaryInviter, sess
   now: number
 }) {
   const isOwnedAccount = account.access_scope === 'owned'
-  const stale = account.last_snapshot_at && !isFreshTimestamp(account.last_snapshot_at)
+  const checkedAt = rowCheckedAt(account)
+  const stale = checkedAt && !isFreshTimestamp(checkedAt)
   const reason = isUnusable ? unusableReason(account, now) : null
   if (!stale && !reason && isOwnedAccount && !repairDevices?.length) return null
   return (
@@ -1727,7 +1728,7 @@ function AccountFlags({ account, isUnusable, repairDevices, primaryInviter, sess
         <span title={formatTimestamp(account.last_snapshot_at)}>read {formatRelativeTimestamp(account.last_snapshot_at).toLowerCase()}</span>
       ) : null}
       {isOwnedAccount && !isUnusable ? (
-        <ReconnectSignIn devices={repairDevices} email={account.email} session={session} lastUpdate={account.last_snapshot_at} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
+        <ReconnectSignIn devices={repairDevices} email={account.email} session={session} lastUpdate={checkedAt} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
       ) : null}
       {!isOwnedAccount ? <SharedAccessNote inviter={primaryInviter} /> : null}
     </div>

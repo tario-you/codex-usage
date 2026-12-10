@@ -56,3 +56,16 @@ test('the 12-hour cutoff offers reconnect for stale Codex and Claude rows withou
  const html=renderToStaticMarkup(createElement(ReconnectSignIn,{devices:[{...device,pending:{provider:'claude',emails:['a@example.test'],requestedAt:device.lastSeenAt},link:{provider:'claude',email:'a@example.test',at:device.lastSeenAt,url:'https://claude.ai/oauth/authorize?client_id=fixture'}}],email:'a@example.test',session,provider:'codex'}))
  assert.doesNotMatch(html,/href=/,'same email on another provider never gets its authorization link')
 })
+
+// Issue her-team#25678: a Claude plan the Claude app holds while it is on another plan is read only when the app is on it,
+// so its reading ages while its agent vouches for it every pass; the row asks him to sign in again only once the check is old.
+test('an idle Claude row its agent vouches for never offers a stale sign-in, and does once the check is 13 h old',async()=>{
+ const {rowCheckedAt}=await import('../src/features/dashboard/reset-plan.ts')
+ const ago=(hours:number)=>new Date(Date.now()-hours*3_600_000).toISOString()
+ const row=(checked:number,mark:Record<string,unknown>={})=>({account_key:'claude:a@example.test',last_snapshot_at:ago(15),metadata:{auto_switch:{in_pool:true,idle:true,checked_at:ago(checked),...mark}}}) as Parameters<typeof rowCheckedAt>[0]
+ const button=(lastUpdate:string|null)=>renderToStaticMarkup(createElement(ReconnectSignIn,{devices:[{...device,expired:[]}],email:'a@example.test',session,provider:'claude',lastUpdate}))
+ assert.equal(button(rowCheckedAt(row(0))),'')
+ assert.match(button(rowCheckedAt(row(13))),/Update stale sign-in/)
+ assert.match(button(rowCheckedAt(row(0,{idle:false}))),/Update stale sign-in/,'a plan something here can spend needs its own reading')
+ assert.match(button(rowCheckedAt({...row(0),account_key:'chatgpt:a@example.test'})),/Update stale sign-in/,'the mark is Claude only')
+})
