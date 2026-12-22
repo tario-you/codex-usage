@@ -72,7 +72,7 @@ import {
 } from '@/shared/site'
 
 import { ResetPlanPanel } from './reset-plan-panel'
-import { orderAccountsForUse, rowCheckedAt, unusableReason } from './reset-plan'
+import { estimatedAccounts, isAccountUsableForUse, rowCheckedAt, unusableReason } from './reset-plan'
 import { NoteEditor } from './account-notes'
 import { AccountBrowserLink } from './account-browser-link'
 import { AutoSwitchCheck } from './auto-switch-check'
@@ -198,7 +198,7 @@ export function DashboardPage() {
   const visibleAccounts = filterUsageAccounts(accounts, usageVisibility)
   const expired = expiredEmailSet(repairState.data, usageOrderNow)
   const orderSources = visibleAccounts.map(account => ({ ...account, connection_status: ownConnectionStatus(account, expired) }))
-  const orderedAccounts = orderAccountsForUse(orderSources, usageOrderNow)
+  const orderedAccounts = estimatedAccounts(orderSources, usageOrderNow)
   const orderedIds = new Set(orderedAccounts.map(account => account.id))
   // her-team#15046: the chart totals the plans the rows count; every other plan of a shown provider leaves it.
   const uncountedPlans = accounts.filter(account =>
@@ -220,7 +220,7 @@ export function DashboardPage() {
     ),
     enabled: canLoadDashboardData && accountsQuery.data !== undefined,
   })
-  const unusableAccounts = visibleAccounts.filter(account => !orderedIds.has(account.id))
+  const unusableAccounts = orderSources.filter(account => !orderedIds.has(account.id))
   const unusableIds = new Set(unusableAccounts.map(account => account.id))
   const displayedAccounts = [...orderedAccounts, ...unusableAccounts]
   const inviters = invitersQuery.data ?? []
@@ -1313,11 +1313,7 @@ export function DashboardPage() {
                           {summary.mostRecentSync
                             ? formatRelativeTimestamp(summary.mostRecentSync)
                             : 'never'}
-                          {summary.syncStopped ? (
-                            <span className="text-destructive font-medium">
-                              {' '}· sync stopped: no new reading for over an hour
-                            </span>
-                          ) : null}
+                          {' · Estimates assume no use since each reading and refill at scheduled resets.'}
                         </CardDescription>
                       </div>
                       <div className="flex items-center gap-2">
@@ -1725,7 +1721,7 @@ function AccountFlags({ account, isUnusable, repairDevices, primaryInviter, sess
   return (
     <div className="flex flex-wrap items-center gap-x-2 text-[11px] leading-4 text-muted-foreground">
       {reason ? <span>{reason}</span> : stale ? (
-        <span title={formatTimestamp(account.last_snapshot_at)}>read {formatRelativeTimestamp(account.last_snapshot_at).toLowerCase()}</span>
+        <span title={formatTimestamp(account.last_snapshot_at)}>Estimated · read {formatRelativeTimestamp(account.last_snapshot_at).toLowerCase()}</span>
       ) : null}
       {isOwnedAccount && !isUnusable ? (
         <ReconnectSignIn devices={repairDevices} email={account.email} session={session} lastUpdate={checkedAt} provider={isClaudeAccount(account) ? 'claude' : 'codex'} />
@@ -1767,7 +1763,7 @@ function AccountTable({
         <TableRow className="hover:bg-transparent">
           <TableHead className="h-8 px-4 text-xs font-normal text-muted-foreground">Account</TableHead>
           <TableHead className="h-8 text-xs font-normal text-muted-foreground" title="One square per day from today. Filled: the plan works. Ringed: weekly room refills.">Days left</TableHead>
-          <TableHead className="h-8 text-xs font-normal text-muted-foreground">Remaining</TableHead>
+          <TableHead className="h-8 text-xs font-normal text-muted-foreground">Estimated remaining</TableHead>
           <TableHead className="h-8 w-24 px-4"><span className="sr-only">Actions</span></TableHead>
         </TableRow>
       </TableHeader>
@@ -1809,7 +1805,7 @@ function AccountTable({
                 <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
               </TableCell>
               <TableCell className="px-4 py-2 text-right whitespace-nowrap">
-                {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && account.plan_type !== 'free' && account.plan_type !== 'free_workspace'
+                {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && isAccountUsableForUse(account, now) && account.plan_type !== 'free' && account.plan_type !== 'free_workspace'
                   ? <UsePlanControl device={planSwitchDevice} email={account.email} session={session} /> : null}
                 {isOwnedAccount ? (
                   <RowTools account={account} notes={notes} note={note} unlinkingAccountId={unlinkingAccountId} onUnlinkAccount={onUnlinkAccount} />
@@ -1867,7 +1863,7 @@ function AccountSummaryList({
             </div>
             <PlanEndDate account={account} canEdit={isOwnedAccount} days={Math.min(days, 21)} now={now} session={session} />
             <UsageWindowList account={account} inactive={isUnusable} canEdit={isOwnedAccount} showDetails={false} savingUsageOverride={savingUsageOverride} onSaveUsageOverride={onSaveUsageOverride} now={now} />
-            {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && account.plan_type !== 'free' && account.plan_type !== 'free_workspace' ? (
+            {isOwnedAccount && !isClaudeAccount(account) && !isUnusable && isAccountUsableForUse(account, now) && account.plan_type !== 'free' && account.plan_type !== 'free_workspace' ? (
               <UsePlanControl device={planSwitchDevice} email={account.email} session={session} />
             ) : null}
           </div>

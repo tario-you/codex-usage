@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import {
+  estimatedAccounts,
   isAccountUsableForUse,
   unusableReason,
   buildResetPlan,
@@ -376,10 +377,10 @@ test('a plan used up and ending before its weekly reset says it has no room left
   assert.match(unusableReason(row, NOW) ?? '', /^used up; last day .+, before its reset on .+: no room left$/)
 })
 
-test('a row read 19 h ago says its room is unknown', () => {
+test('stale readings are estimates only', () => {
   const row = account({ id: 'stale', account_key: 'claude:b@example.com', plan_type: 'max', last_snapshot_at: isoAfterHours(-19) })
   assert.equal(isAccountUsableForUse(row, NOW), false)
-  assert.equal(unusableReason(row, NOW), 'last read 19h ago: room unknown, not counted')
+  assert.equal(unusableReason(row, NOW), 'last read 19h ago: estimate only')
 })
 
 // A Claude plan held only as an app sign-in copy, with the app on another plan, is spent by nothing: claude-auto-switch
@@ -389,7 +390,7 @@ test('an idle Claude plan read 23 h ago counts while its agent vouches for it, a
     last_snapshot_at: isoAfterHours(-23), metadata: { auto_switch: { in_pool: true, idle: true, checked_at: isoAfterHours(-checkedHoursAgo), ...extra } } })
   assert.equal(isAccountUsableForUse(idle(0), NOW), true)
   assert.equal(unusableReason(idle(0), NOW), null)
-  assert.equal(unusableReason(idle(13), NOW), 'last read 13h ago: room unknown, not counted', 'an agent silent for 13 h vouches for nothing')
+  assert.equal(unusableReason(idle(13), NOW), 'last read 13h ago: estimate only', 'an agent silent for 13 h vouches for nothing')
   assert.equal(isAccountUsableForUse(idle(0, { idle: false }), NOW), false, 'a plan something here can spend needs a fresh reading')
   assert.equal(isAccountUsableForUse(idle(0, { in_pool: false }), NOW), false)
   const codex = account({ id: 'codex', account_key: 'chatgpt:team@example.com', plan_type: 'pro', last_snapshot_at: isoAfterHours(-23),
@@ -412,4 +413,28 @@ test('a fresh plan its switcher set aside is never counted and says so', () => {
 
 test('a usable row has no reason', () => {
   assert.equal(unusableReason(account({ last_snapshot_at: isoAfterHours(0) }), NOW), null)
+})
+
+test('theoretical balances survive a sync outage and refill exactly at reset without enabling switches', () => {
+  const stale = { plan_type: 'max', account_key: 'claude:example', last_snapshot_at: isoAfterHours(-38),
+    primary_resets_at: isoAfterHours(-33), plan_ends_at: isoAfterHours(120) }
+  const rows = [
+    account({ ...stale, id: 'spent', secondary_remaining_percent: 0, secondary_resets_at: isoAfterHours(5),
+      raw_rate_limits: { connection: { usageKind: 'exhausted' } } }),
+    account({ ...stale, id: 'one', secondary_remaining_percent: 1 }),
+    account({ ...stale, id: 'ended', plan_ends_at: isoAfterHours(-1) }),
+    account({ ...stale, id: 'lost', access_lost: true }),
+    account({ ...stale, id: 'full', secondary_remaining_percent: 0, secondary_resets_at: isoAfterHours(-2) }),
+  ]
+  assert.deepEqual(estimatedAccounts(rows, NOW).map(row => row.id), ['one', 'full', 'spent'])
+  assert.deepEqual(estimatedAccounts(rows, NOW + 5 * 3600000).map(row => row.id), ['one', 'spent', 'full'])
+  assert.deepEqual(orderAccountsForUse(rows, NOW), [])
+})
+
+test('Codex reset panel can estimate beyond a stale exhausted verdict while the switcher cannot', () => {
+  const rows = [account({ plan_type: 'pro', last_snapshot_at: isoAfterHours(-48),
+    primary_remaining_percent: 0, primary_resets_at: isoAfterHours(-43), secondary_remaining_percent: 36,
+    raw_rate_limits: { connection: { usageKind: 'exhausted' } } })]
+  assert.equal(buildResetPlan(rows, NOW, 'estimate').current?.usablePercent, 36)
+  assert.equal(buildResetPlan(rows, NOW).current, null)
 })

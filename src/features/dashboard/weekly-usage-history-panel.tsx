@@ -31,7 +31,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now
     <section className="border-b border-border px-4 py-2.5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3 text-sm">
-          <p className="font-medium text-foreground">Remaining</p>
+          <p className="font-medium text-foreground">Estimated remaining</p>
           <div role="group" aria-label="Usage providers" className="flex gap-3">
             {USAGE_PROVIDERS.map((provider) => (
               <label key={provider.key} className="flex cursor-pointer items-center gap-1.5">
@@ -58,8 +58,8 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now
         return (
           <p key={item.key} className="mt-1 text-sm text-muted-foreground">
             {item.label} · {latest && item.capacityPercent > 0
-              ? `${share(latest.totalRemainingPercent)} left${latest.effectiveRemainingPercent == null || share(latest.effectiveRemainingPercent) === share(latest.totalRemainingPercent) ? '' : ` · ${share(latest.effectiveRemainingPercent)} usable now`}`
-              : isLoading ? 'Loading…' : 'No usage yet'}
+              ? `${share(latest.totalRemainingPercent)} left${latest.effectiveRemainingPercent == null || share(latest.effectiveRemainingPercent) === share(latest.totalRemainingPercent) ? '' : ` · ${share(latest.effectiveRemainingPercent)} available now`}`
+              : isLoading ? 'Loading…' : 'No active readings'}
           </p>
         )
       })}
@@ -71,7 +71,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now
             const latest = item.points.at(-1)
             const projection = item.projection
             return <p key={item.key} className="mt-1">
-              {item.label}: {latest ? `${latest.totalRemainingPercent}% of ${item.capacityPercent}% total capacity · Updated ${formatRelativeTimestamp(latest.fetchedAt)}` : 'No sync history.'}
+              {item.label}: {latest ? `${latest.totalRemainingPercent}% of ${item.capacityPercent}% total capacity · Estimate at ${formatRelativeTimestamp(latest.fetchedAt)}` : 'No sync history.'}
               {projection ? ` · ${projection.percentPerHour}%/h · ${projection.runsOutAt ? `first empty ${timestamp(projection.runsOutAt)}` : `forecast through ${timestamp(projection.endAt!)}`} · ${projection.resets?.length ?? 0} resets` : ''}
             </p>
           })}
@@ -83,7 +83,7 @@ export function WeeklyUsageHistoryPanel({ accounts, errorMessage, isLoading, now
             whichever is sooner; ties go to the plan that ends sooner, then to the one with more room. Ended plans never rank.
           </p>
           <p className="mt-1 text-xs text-muted-foreground">
-            Solid: weekly room on every counted plan, a manual correction included from the moment it is set. Faint: weekly room usable now; a plan whose 5-hour window is spent counts none until that window resets.
+            Solid: weekly room on every counted plan, a manual correction included from the moment it is set. Faint: weekly room available now; a plan whose 5-hour window is spent counts none until that window resets.
             Both are weekly room on one scale, so effective never tops actual. Rises are refills and draw as vertical jumps.
           </p>
           {series.some((item) => item.projection) ? (
