@@ -22,7 +22,7 @@ const MAX_UPCOMING_RESETS = 5
  */
 export function ResetPlanPanel({ accounts, now }: { accounts: DashboardAccountRow[]; now: number }) {
   const [isOpen, setIsOpen] = useState(false)
-  const plan = buildResetPlan(accounts, now)
+  const plan = buildResetPlan(accounts, now, 'estimate')
   // With nothing usable, the agent spends the reset credit that saves the most.
   const resetCredit = plan.resetFallbacks[0] ?? null
 
@@ -34,12 +34,12 @@ export function ResetPlanPanel({ accounts, now }: { accounts: DashboardAccountRo
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="font-medium text-foreground">
           {plan.current
-            ? `Use ${plan.current.accountLabel}`
+            ? `Estimated · ${plan.current.accountLabel}`
             : resetCredit
               ? `Use ${resetCredit.accountLabel}'s reset`
               : plan.nextAvailable
               ? `Resume with ${plan.nextAvailable.accountLabel}`
-              : 'No usable balance yet'}
+              : 'No projected balance'}
         </span>
         <span className="text-muted-foreground">
           {plan.current
@@ -48,7 +48,7 @@ export function ResetPlanPanel({ accounts, now }: { accounts: DashboardAccountRo
               ? `refills paid quota, saves ${formatWait(resetCredit.savedMs)}`
               : plan.nextAvailable
               ? `${plan.nextAvailable.windowLabel} resets in ${formatTimeUntil(plan.nextAvailable.at, now)}`
-              : 'Sync again to rebuild the plan.'}
+              : ''}
         </span>
         <button
           aria-expanded={isOpen}

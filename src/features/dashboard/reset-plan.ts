@@ -1,6 +1,7 @@
 import { isClaudeAccountKey } from '../../shared/codex.js'
 import {
   getCurrentRateLimitWindows,
+  expectedWeeklyReset,
   isWeeklyWindowSpent,
   type RateLimitWindowKey,
   type RateLimitWindowSource,
@@ -79,13 +80,14 @@ export interface ResetPlanAccount extends RateLimitWindowSource {
 export function buildResetPlan(
   accounts: ResetPlanAccount[],
   now = Date.now(),
+  mode: 'verified' | 'estimate' = 'verified',
 ): ResetPlan {
   // The plan answers "which Codex login now"; a Claude row is a different
   // product and never a switch target, so it stays out of the ordering. A plan
   // that has ended is no target either.
   const normalizedAccounts = accounts
     .filter((account) => !isClaudeAccountKey(account.account_key) && planEligible(account.plan_type) !== false && inSwitchPool(account))
-    .map((account) => normalizeAccount(account, now))
+    .map((account) => mode === 'estimate' ? estimateAccount(account, now) : normalizeAccount(account, now))
     .filter((account) => isUsablePlan(orderPlan(account), now))
     .sort((a, b) => comparePlansForUse(orderPlan(a), orderPlan(b), now))
   const recommendations = normalizedAccounts
@@ -110,9 +112,34 @@ export function buildResetPlan(
   }
 }
 
-/** Table and automatic recovery read the same portable quota/reset order. */
+/** Keep switch actions on the verified order. Only display estimates can outlive a check. */
 export function orderAccountsForUse<T extends ResetPlanAccount>(accounts: T[], now = Date.now()): T[] {
-  return accounts.map((account, index) => ({ account, index, plan: orderPlan(normalizeAccount(account, now)) }))
+  return ordered(accounts, now, false)
+}
+
+export function estimatedAccounts<T extends ResetPlanAccount>(accounts: T[], now: number): T[] {
+  return ordered(accounts, now, true)
+}
+
+function estimateAccount(account: ResetPlanAccount, now: number) {
+  const normalized = normalizeAccount(account, now)
+  // The previous verdict describes the old windows. Recompute after each reset.
+  if (normalized.windows.some(w => w.remainingPercent != null)) {
+    if (!isUsablePlan(orderPlan(normalized), now)) normalized.credits = 0
+    normalized.checkedAt = null
+    normalized.usageKind = undefined
+    for (const window of normalized.windows) {
+      window.resetsAt ??= parseFutureTimestamp(expectedWeeklyReset(account, window.key, now), now)
+    }
+  }
+  return normalized
+}
+
+function ordered<T extends ResetPlanAccount>(accounts: T[], now: number, estimate: boolean): T[] {
+  return accounts.map((account, index) => {
+    const normalized = estimate ? estimateAccount(account, now) : normalizeAccount(account, now)
+    return { account, index, plan: orderPlan(normalized) }
+  })
     .filter(({ account, plan }) => inSwitchPool(account) && isUsablePlan(plan, now))
     .sort((a, b) => comparePlansForUse(a.plan, b.plan, now) || a.index - b.index)
     .map(({ account }) => account)
@@ -134,12 +161,12 @@ export function unusableReason(account: ResetPlanAccount, now: number): string |
   const endsAt = normalized.endsAt
   if (endsAt != null && endsAt <= now) return 'plan ended: not counted'
   if (plan.cancelled) return 'cancelled: not counted'
-  if (endsAt != null && plan.exhausted) {
+  if (endsAt != null && plan.exhausted && (plan.returnsAt == null || plan.returnsAt >= endsAt)) {
     return plan.returnsAt != null
       ? `used up; last day ${day(endsAt - 1)}, before its reset on ${day(plan.returnsAt)}: no room left`
       : `used up; last day ${day(endsAt - 1)}: no room left`
   }
-  if (plan.checkedAt != null) return `last read ${Math.round((now - plan.checkedAt) / 3_600_000)}h ago: room unknown, not counted`
+  if (plan.checkedAt != null) return `last read ${Math.round((now - plan.checkedAt) / 3_600_000)}h ago: estimate only`
   return 'not counted'
 }
 
